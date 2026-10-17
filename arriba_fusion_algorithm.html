@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Arriba Detects Fusions</title>
+<style>
+:root {
+  --bg: #fbfaf7;
+  --surface: #ffffff;
+  --surface-2: #f3f1ec;
+  --text: #1f2328;
+  --muted: #5b6168;
+  --border: #e2ded6;
+  --accent: #1d5fa8;
+  --gene-a: #2f6fb5;
+  --gene-b: #d9772b;
+  --good: #2e7d4f;
+  --warn: #b7791f;
+  --bad: #b23a3a;
+  --rescue: #6b4fbb;
+  --code-bg: #f0eee8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171a;
+    --surface: #1d2024;
+    --surface-2: #252a30;
+    --text: #e7e9ec;
+    --muted: #a3a9b1;
+    --border: #343a42;
+    --accent: #7fb2ec;
+    --gene-a: #6aa5e6;
+    --gene-b: #f0a25f;
+    --good: #6cc492;
+    --warn: #e2b55a;
+    --bad: #ec8080;
+    --rescue: #a993f0;
+    --code-bg: #262b31;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171a;
+  --surface: #1d2024;
+  --surface-2: #252a30;
+  --text: #e7e9ec;
+  --muted: #a3a9b1;
+  --border: #343a42;
+  --accent: #7fb2ec;
+  --gene-a: #6aa5e6;
+  --gene-b: #f0a25f;
+  --good: #6cc492;
+  --warn: #e2b55a;
+  --bad: #ec8080;
+  --rescue: #a993f0;
+  --code-bg: #262b31;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 860px; margin: 0 auto; padding: 32px 16px 80px; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 1.45rem; margin: 56px 0 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+h3 { font-size: 1.1rem; margin: 28px 0 8px; }
+p, li { max-width: 72ch; }
+.lede { font-size: 1.1rem; color: var(--muted); margin-top: 0; }
+a { color: var(--accent); }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+nav.toc { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin: 24px 0; }
+nav.toc ol { margin: 6px 0 0; padding-left: 22px; }
+nav.toc li { margin: 2px 0; }
+.callout { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; padding: 12px 16px; margin: 18px 0; }
+.callout.analogy { border-left-color: var(--good); }
+.callout.caution { border-left-color: var(--warn); }
+.callout strong:first-child { display: block; margin-bottom: 2px; }
+figure { margin: 22px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+figure svg { width: 100%; height: auto; display: block; }
+figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 8px; }
+.table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--border); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; background: var(--surface); }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+th { background: var(--surface-2); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+td code { white-space: nowrap; }
+.pipeline { list-style: none; padding: 0; margin: 18px 0; counter-reset: step; }
+.pipeline li { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 12px 54px; margin: 0 0 10px; max-width: none; }
+.pipeline li::before { counter-increment: step; content: counter(step); position: absolute; left: 14px; top: 12px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--bg); font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; }
+.pipeline li b { display: block; }
+.pipeline li span { color: var(--muted); font-size: 0.93rem; }
+.tag { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; margin-right: 4px; white-space: nowrap; }
+.tag.filter { color: var(--bad); }
+.tag.rescue { color: var(--rescue); }
+.tag.high { color: var(--good); }
+.tag.med { color: var(--warn); }
+.tag.low { color: var(--bad); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.card h4 { margin: 0 0 4px; font-size: 1rem; }
+.card p { margin: 0; font-size: 0.93rem; }
+dl.gloss dt { font-weight: 600; margin-top: 10px; }
+dl.gloss dd { margin: 2px 0 0 0; color: var(--muted); max-width: 72ch; }
+.checklist li { margin: 6px 0; }
+footer { margin-top: 56px; font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 14px; }
+@media (max-width: 640px) {
+  h1 { font-size: 1.6rem; }
+  .grid2 { grid-template-columns: 1fr; }
+  .pipeline li { padding-left: 48px; }
+}
+/* SVG colour hooks */
+.sv-a { fill: var(--gene-a); }
+.sv-b { fill: var(--gene-b); }
+.sv-line { stroke: var(--muted); }
+.sv-text { fill: var(--text); font: 13px system-ui, sans-serif; }
+.sv-small { fill: var(--muted); font: 11.5px system-ui, sans-serif; }
+.sv-junction { stroke: var(--bad); }
+.sv-box { fill: var(--surface-2); stroke: var(--border); }
+.sv-filter { fill: var(--bad); }
+.sv-rescue { stroke: var(--rescue); fill: none; }
+.sv-rescue-t { fill: var(--rescue); font: 12px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>How Arriba Detects Gene Fusions</h1>
+<p class="lede">A walkthrough of the algorithm in this repository (Arriba v2.5.1), written for a molecular pathologist who knows fusion biology but not the bioinformatics behind it.</p>
+
+<nav class="toc" aria-label="Contents">
+<strong>Contents</strong>
+<ol>
+<li><a href="#big-picture">The big idea in one paragraph</a></li>
+<li><a href="#evidence">What fusion evidence looks like in RNA-seq</a></li>
+<li><a href="#pipeline">The pipeline at a glance</a></li>
+<li><a href="#collect">Step 1: Collecting suspicious reads</a></li>
+<li><a href="#annotate">Step 2: Putting reads on the gene map</a></li>
+<li><a href="#read-filters">Step 3: Read-level filters</a></li>
+<li><a href="#group">Step 4: Grouping reads into fusion candidates</a></li>
+<li><a href="#stats">Step 5: Is the read count more than background noise? (e-value)</a></li>
+<li><a href="#event-filters">Step 6: Event-level filters and "rescues"</a></li>
+<li><a href="#confidence">Step 7: Confidence scoring</a></li>
+<li><a href="#report">Step 8: What the report tells you</a></li>
+<li><a href="#reading">How to read a call: a checklist</a></li>
+<li><a href="#glossary">Glossary</a></li>
+<li><a href="#code-map">Where each step lives in the code</a></li>
+</ol>
+</nav>
+
+<!-- ========================================================= -->
+<h2 id="big-picture">1. The big idea in one paragraph</h2>
+<p>Arriba does not search the genome for fusions directly. A fast RNA aligner called <strong>STAR</strong> first maps every sequenced read to the reference genome. Along the way, STAR sets aside every read that seems to join two distant places in the genome. That pile is huge, and almost all of it is <em>not</em> a real fusion: alignment errors, lab artifacts, and odd transcripts that also occur in normal tissue. <strong>Arriba is mostly a long series of filters</strong> that throw out these mimics one category at a time. A smaller set of "rescue" steps brings back candidates that look biologically convincing even though an earlier filter removed them. What survives gets a confidence level and is annotated with gene names, breakpoint location, reading frame, and retained protein domains.</p>
+
+<div class="callout analogy">
+<strong>Pathology analogy</strong>
+Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell" it found. Arriba works through the known mimics (reactive change, crush artifact, contamination, normal variants) and excludes each one. A lesion that survives every exclusion, or that has a pathognomonic feature, gets reported.
+</div>
+
+<!-- ========================================================= -->
+<h2 id="evidence">2. What fusion evidence looks like in RNA-seq</h2>
+<p>In paired-end RNA-seq, each cDNA fragment (typically a few hundred bases long) is sequenced from both ends. The two reads are called <strong>mates</strong>. A fusion transcript shows up in two ways:</p>
+
+<figure>
+<svg viewBox="0 0 720 300" role="img" aria-label="Diagram of a fusion transcript with a split read and a discordant mate pair">
+  <!-- transcript -->
+  <text class="sv-text" x="20" y="24">Fusion transcript (mRNA)</text>
+  <rect class="sv-a" x="40" y="40" width="70" height="26" rx="3"/>
+  <rect class="sv-a" x="120" y="40" width="90" height="26" rx="3"/>
+  <rect class="sv-a" x="220" y="40" width="140" height="26" rx="3"/>
+  <rect class="sv-b" x="360" y="40" width="120" height="26" rx="3"/>
+  <rect class="sv-b" x="490" y="40" width="90" height="26" rx="3"/>
+  <rect class="sv-b" x="590" y="40" width="90" height="26" rx="3"/>
+  <line class="sv-junction" x1="360" y1="30" x2="360" y2="280" stroke-width="2" stroke-dasharray="5 4"/>
+  <text class="sv-small" x="40" y="84">5′ partner (Gene A) exons</text>
+  <text class="sv-small" x="520" y="84">3′ partner (Gene B) exons</text>
+  <text class="sv-small" x="366" y="100">fusion junction (breakpoint)</text>
+
+  <!-- split read -->
+  <text class="sv-text" x="20" y="140">Split read: one read crosses the junction</text>
+  <rect class="sv-a" x="150" y="155" width="110" height="12" rx="2"/>
+  <line class="sv-line" x1="260" y1="161" x2="290" y2="161" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <rect class="sv-a" x="290" y="155" width="70" height="12" rx="2"/>
+  <rect class="sv-b" x="360" y="155" width="40" height="12" rx="2"/>
+  <text class="sv-small" x="150" y="186">mate 1 (in Gene A)</text>
+  <text class="sv-small" x="290" y="186">mate 2: part A, part B</text>
+  <text class="sv-small" x="290" y="202">→ pinpoints the exact base of the breakpoint</text>
+
+  <!-- discordant pair -->
+  <text class="sv-text" x="20" y="236">Discordant mates (spanning pair): each mate lands in a different gene</text>
+  <rect class="sv-a" x="210" y="252" width="110" height="12" rx="2"/>
+  <line class="sv-line" x1="320" y1="258" x2="420" y2="258" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <rect class="sv-b" x="420" y="252" width="110" height="12" rx="2"/>
+  <text class="sv-small" x="210" y="283">mate 1 in Gene A</text>
+  <text class="sv-small" x="420" y="283">mate 2 in Gene B → breakpoint lies somewhere between</text>
+</svg>
+<figcaption>Blue = sequence from Gene A, orange = sequence from Gene B. Split reads give base-pair precision; discordant mates confirm the gene pair but only roughly localize the junction.</figcaption>
+</figure>
+
+<div class="grid2">
+  <div class="card">
+    <h4>Split reads <code>split_reads1/2</code></h4>
+    <p>One read is literally cut in two: the first part matches Gene A, the rest matches Gene B. This gives the <strong>exact breakpoint</strong>. The aligner reports the second piece as a "supplementary alignment". Arriba counts split reads separately by which gene holds the longer piece (the <em>anchor</em>).</p>
+  </div>
+  <div class="card">
+    <h4>Discordant mates <code>discordant_mates</code></h4>
+    <p>Each mate maps cleanly, but to two places that should not be joined in normal RNA. They confirm the partner genes and the orientation. They cannot give the exact junction base.</p>
+  </div>
+</div>
+
+<p>Real fusions usually have <strong>both kinds of evidence in similar amounts</strong>. Many artifacts have only one kind, and that imbalance is one of Arriba's main clues.</p>
+
+<!-- ========================================================= -->
+<h2 id="pipeline">3. The pipeline at a glance</h2>
+<ol class="pipeline">
+  <li><b>Align with STAR (outside Arriba)</b><span>STAR maps reads and marks chimeric ones. Arriba can read STAR's output as it streams, so fusion calling adds only minutes to normal alignment.</span></li>
+  <li><b>Collect suspicious reads</b><span>Pull out split reads, discordant mates, and reads that run across gene boundaries.</span></li>
+  <li><b>Annotate</b><span>Assign each read to genes and exons, work out the library's strandedness, and estimate the fragment size.</span></li>
+  <li><b>Read-level filters</b><span>Remove individual reads that look like duplicates, mis-alignments, lab artifacts, or normal splicing.</span></li>
+  <li><b>Group reads into candidate events</b><span>Reads that agree on the same two breakpoints are pooled into one fusion candidate.</span></li>
+  <li><b>Statistical noise model (e-value)</b><span>Ask whether this many supporting reads is more than you would expect by chance for these genes.</span></li>
+  <li><b>Event-level filters and rescues</b><span>Remove whole candidates that look like artifacts, then rescue those with strong biological features.</span></li>
+  <li><b>Confidence and annotation</b><span>Assign high, medium, or low confidence, then report breakpoint sites, fusion type, reading frame, and protein domains.</span></li>
+</ol>
+
+<!-- ========================================================= -->
+<h2 id="collect">4. Step 1: Collecting suspicious reads</h2>
+<p>Arriba reads the STAR alignment file (BAM) once and keeps only reads that might support a rearrangement:</p>
+<ul>
+  <li><strong>Chimeric / supplementary alignments.</strong> STAR found that one read needs two separate genomic locations to explain it. These are the split reads.</li>
+  <li><strong>Discordant pairs.</strong> The two mates are not a "proper pair": they sit on different chromosomes, face the wrong way, or are too far apart.</li>
+  <li><strong>Reads that cross gene boundaries.</strong> STAR treats any gap shorter than its maximum intron size as a normal intron. A small deletion that joins two neighbouring genes would therefore look like ordinary splicing to STAR. To catch these, Arriba also takes reads whose mates (or whose "intron") connect two <em>different</em> annotated genes, and treats them as possible deletion or read-through fusions.</li>
+</ul>
+<p>Along the way it counts total mapped reads (used later to adjust for sequencing depth) and builds a <strong>coverage map</strong> of normal reads. That map is later used to judge whether a breakpoint sits in an expressed region and what fraction of the local expression the fusion represents.</p>
+<p>Reads that map equally well to several places (<em>multi-mappers</em>) are kept as alternatives at first and resolved later (see <a href="#event-filters">Step 6</a>).</p>
+
+<!-- ========================================================= -->
+<h2 id="annotate">5. Step 2: Putting reads on the gene map</h2>
+<p>Using the gene annotation file (GTF, e.g. GENCODE), every read is labelled with the gene(s) and exon(s) it touches. Some details matter for interpretation later:</p>
+<ul>
+  <li><strong>Intergenic breakpoints</strong> get a placeholder "dummy gene". In the output these appear as the nearest genes with distances, e.g. <code>GENE1(12345),GENE2(6789)</code>. This is how IGH or TCR enhancer-hijacking events next to an oncogene are reported.</li>
+  <li><strong>Strandedness</strong> (whether the library preserves which DNA strand was transcribed) is detected automatically. In a stranded library each read tells you the transcribed strand, which makes orientation calls much more reliable.</li>
+  <li><strong>Fragment size</strong> (mean and spread of the distance between mates) is estimated from the data. Several filters use it as a ruler. If the data are single-end, 200 nt is assumed.</li>
+</ul>
+
+<!-- ========================================================= -->
+<h2 id="read-filters">6. Step 3: Read-level filters</h2>
+<p>These filters look at <strong>one read or read pair at a time</strong> and remove it if it matches a known artifact pattern. They are grouped below by the kind of mimic they exclude.</p>
+
+<h3>Lab and library-prep artifacts</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Filter</th><th>What it removes</th><th>Why it is probably not a fusion</th></tr></thead>
+<tbody>
+<tr><td><code>duplicates</code></td><td>Read pairs with identical start/end coordinates (or reads flagged as duplicates, when UMIs are used).</td><td>PCR copies of one molecule would otherwise inflate the read count.</td></tr>
+<tr><td><code>hairpin</code></td><td>Events where the two breakpoints are closer together than one fragment (mean + 3 standard deviations).</td><td>RNA/cDNA can fold back on itself, and the reverse transcriptase "jumps" across the fold. This creates fake small inversions and duplications.</td></tr>
+<tr><td><code>small_insert_size</code></td><td>Mate pairs that overlap almost completely (ends within 5 bp) in a duplication-like orientation.</td><td>Very short fragments mimic duplications.</td></tr>
+<tr><td><code>inconsistently_clipped</code></td><td>Pairs where both mates cross the breakpoint but only one is clipped, and the other matches the reference for at least 3 more bases.</td><td>If the sequence beyond the "breakpoint" matches the normal reference in one mate, the clip in the other mate is an error.</td></tr>
+</tbody></table></div>
+
+<h3>Alignment (mapping) artifacts</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Filter</th><th>What it removes</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>homopolymer</code></td><td>Breakpoints next to a run of 6 or more identical bases (e.g. AAAAAA).</td><td>Aligners struggle at homopolymers and often clip there by mistake.</td></tr>
+<tr><td><code>mismatches</code></td><td>Alignments with more mismatches than a 1% sequencing-error model allows (binomial test, p &lt; 0.01).</td><td>The read probably belongs somewhere else.</td></tr>
+<tr><td><code>low_entropy</code></td><td>Reads where one 3-letter "word" makes up 60% or more of the sequence.</td><td>Simple repeats and poly-A tails align almost anywhere.</td></tr>
+<tr><td><code>long_gap</code></td><td>Alignments with a gap of more than 700 kb that leaves only a tiny (&lt;15 nt) segment aligned.</td><td>The aligner forced a very short piece somewhere far away.</td></tr>
+<tr><td><code>uninteresting_contigs</code>, <code>viral_contigs</code>, <code>top_expressed_viral_contigs</code>, <code>low_coverage_viral_contigs</code></td><td>Events involving unplaced scaffolds or decoys, or viral sequences that are not convincingly expressed.</td><td>Assembly gaps and contaminating viral reads, not tumour biology. Viral integrations are kept only for the most highly and evenly expressed viruses.</td></tr>
+</tbody></table></div>
+
+<h3>Normal transcript biology that looks like a fusion</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Filter</th><th>What it removes</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>same_gene</code></td><td>Pairs where both mates sit in the same gene in an orientation that ordinary splicing explains.</td><td>That is just a normal (or unannotated) splice isoform.</td></tr>
+<tr><td><code>read_through</code></td><td>Pairs where one mate is in a gene and the other is less than 10 kb past its end, oriented like splicing.</td><td>Transcription often runs a little past the annotated gene end, or uses unannotated terminal exons.</td></tr>
+</tbody></table></div>
+
+<!-- ========================================================= -->
+<h2 id="group">7. Step 4: Grouping reads into fusion candidates</h2>
+<p>Now the surviving reads are pooled into <strong>events</strong>. An event is defined by six things:</p>
+<ul>
+  <li>Gene 1 and Gene 2</li>
+  <li>Breakpoint 1 and Breakpoint 2 (exact genomic coordinates)</li>
+  <li>Direction 1 and Direction 2: which side of each breakpoint is retained in the fusion (upstream or downstream)</li>
+</ul>
+<p>Split reads define the precise breakpoints. Each discordant pair is then attached to every event of the same gene pair and orientation for which it lies on the correct side of the junction and within about one fragment length of it.</p>
+
+<p>For each event, Arriba then works out three properties that matter clinically:</p>
+<div class="grid2">
+  <div class="card">
+    <h4>Which strand is transcribed</h4>
+    <p>From the library strandedness and from the splice motifs (GT…AG) in the reads, Arriba votes on which strand each partner is transcribed from. If this disagrees with the gene's own strand, the fusion involves <em>antisense</em> transcription.</p>
+  </div>
+  <div class="card">
+    <h4>Is the breakpoint at a splice site?</h4>
+    <p>A breakpoint is called <code>splice-site</code> when it falls exactly on an annotated exon boundary of the correctly transcribed strand. Most real driver fusions join intron to intron in the DNA, so after splicing the RNA junction lands precisely on exon boundaries.</p>
+  </div>
+  <div class="card">
+    <h4>Which gene is 5′?</h4>
+    <p>The 5′ partner is the one whose promoter drives the transcript. Arriba infers this from the transcribed strands, from splice sites, or (as a last resort) from gene orientation. It decides which gene is listed first in the output.</p>
+  </div>
+  <div class="card">
+    <h4>Is the breakpoint exonic or intronic?</h4>
+    <p>Recorded for each side. It feeds the noise model and several filters. Artifacts that form <em>after</em> splicing (in the test tube) tend to break in the middle of exons.</p>
+  </div>
+</div>
+
+<div class="callout">
+<strong>Why splice sites are such a strong signal</strong>
+A genomic translocation almost always breaks DNA inside an intron, because introns are much larger than exons. After the cell splices the chimeric pre-mRNA, the RNA junction falls exactly on the exon boundaries. Lab artifacts arise from already-spliced mRNA breaking at random, so their junctions usually land mid-exon. Arriba uses this repeatedly: in the noise model, in rescue steps, and in confidence scoring.
+</div>
+
+<!-- ========================================================= -->
+<h2 id="stats">8. Step 5: Is the read count more than background noise? (the e-value)</h2>
+<p>A fusion with 3 supporting reads means something very different in a quiet gene than in a hugely expressed, "sticky" gene that already has chimeric reads with dozens of partners. Arriba models this with an <strong>e-value: the number of events with this much support you would expect to see by chance</strong>. A lower e-value means the event is less likely to be noise. The default cutoff is <strong>0.3</strong>.</p>
+
+<p>The e-value starts from how noisy each gene is and is then adjusted up or down:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Ingredient</th><th>Effect on the e-value</th><th>Intuition</th></tr></thead>
+<tbody>
+<tr><td>Number of different fusion partners a gene has (per 10 kb of exonic length)</td><td>More partners → higher (worse)</td><td>A gene that seems to fuse with everything is a background-noise gene.</td></tr>
+<tr><td>Number of supporting reads</td><td>More reads → sharply lower (better), following a power law fitted on several hundred tumour RNA-seq samples</td><td>Chance events rarely gather many reads.</td></tr>
+<tr><td>Sequencing depth (per 20 million mapped reads)</td><td>Deeper sequencing → higher for low-support events</td><td>The more reads you sequence, the more chance 2–4 noisy reads line up.</td></tr>
+<tr><td>Breakpoint location: splice site vs exon vs intron vs mixed</td><td>Splice-site events are favoured. The weights are calibrated on each sample's own mix of locations.</td><td>See the splice-site callout above.</td></tr>
+<tr><td>Intragenic events (both ends in one gene)</td><td>Separate model. Very short spliced distances (&lt;1 kb) are penalised heavily, and the whole sample is penalised if it has an unusually high intragenic-to-intergenic ratio.</td><td>Most intragenic "events" are hairpins, circular RNAs, or template switching.</td></tr>
+<tr><td>Nearby events on the same chromosome (&lt;400 kb) and read-through events</td><td>Penalised. Read-throughs get an extra penalty if more than a quarter of the sample's fusion genes are involved in read-throughs.</td><td>Neighbouring genes produce chimeric transcripts without any DNA change.</td></tr>
+</tbody></table></div>
+
+<div class="callout caution">
+<strong>Practical consequence</strong>
+Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 (<code>min_support</code>). A 3-read event can pass in a quiet gene, while a 15-read event in a highly expressed, noisy gene can fail. The <code>filters</code> column of the discarded-fusions file shows <code>relative_support</code> when this is the reason.
+</div>
+
+<!-- ========================================================= -->
+<h2 id="event-filters">9. Step 6: Event-level filters and "rescues"</h2>
+<p>These steps judge a whole candidate event using all its reads together. They run in a deliberate order: <span class="tag filter">filter</span> steps remove events and <span class="tag rescue">rescue</span> steps bring back events with compelling biology. A rescued event can still be removed by a later filter.</p>
+
+<figure>
+<svg viewBox="0 0 720 210" role="img" aria-label="Flow of filter and rescue steps">
+  <rect class="sv-box" x="10"  y="70" width="120" height="60" rx="8"/>
+  <text class="sv-text" x="70" y="96" text-anchor="middle">Candidates</text>
+  <text class="sv-small" x="70" y="114" text-anchor="middle">thousands</text>
+
+  <rect class="sv-box" x="170" y="70" width="140" height="60" rx="8"/>
+  <text class="sv-text" x="240" y="96" text-anchor="middle">Noise filters</text>
+  <text class="sv-small" x="240" y="114" text-anchor="middle">support, e-value, exonic</text>
+
+  <rect class="sv-box" x="350" y="70" width="150" height="60" rx="8"/>
+  <text class="sv-text" x="425" y="96" text-anchor="middle">Normal-tissue &amp;</text>
+  <text class="sv-text" x="425" y="113" text-anchor="middle">artifact filters</text>
+
+  <rect class="sv-box" x="540" y="70" width="170" height="60" rx="8"/>
+  <text class="sv-text" x="625" y="96" text-anchor="middle">Reported fusions</text>
+  <text class="sv-small" x="625" y="114" text-anchor="middle">usually a handful–dozens</text>
+
+  <line class="sv-line" x1="130" y1="100" x2="170" y2="100" stroke-width="2" marker-end="url(#arr)"/>
+  <line class="sv-line" x1="310" y1="100" x2="350" y2="100" stroke-width="2" marker-end="url(#arr)"/>
+  <line class="sv-line" x1="500" y1="100" x2="540" y2="100" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- discarded -->
+  <line class="sv-line" x1="240" y1="130" x2="240" y2="170" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <line class="sv-line" x1="425" y1="130" x2="425" y2="170" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect class="sv-box" x="190" y="170" width="290" height="32" rx="6"/>
+  <text class="sv-small" x="335" y="191" text-anchor="middle">discarded file (with the reason in "filters")</text>
+
+  <!-- rescue arc -->
+  <path class="sv-rescue" d="M 300 170 C 300 140, 330 20, 425 20 C 470 20, 500 50, 520 70" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr2)"/>
+  <text class="sv-rescue-t" x="330" y="14">rescue: ITD, known fusion, spliced, WGS-supported…</text>
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-small"/></marker>
+    <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-rescue-t"/></marker>
+  </defs>
+</svg>
+<figcaption>Simplified flow. Every discarded event is kept in a separate "discarded" output file together with the filter that removed it, which is useful when a clinically expected fusion is missing.</figcaption>
+</figure>
+
+<p>The full sequence, in the order the program runs it (<code>source/arriba.cpp</code>):</p>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>Step</th><th>Type</th><th>Plain-language description</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>merge_adjacent</code></td><td><span class="tag filter">tidy</span></td><td>Breakpoints within 5 bp of each other are merged into the best-supported one. The aligner sometimes places the same junction a few bases differently.</td></tr>
+<tr><td>2</td><td><code>multimappers</code></td><td><span class="tag filter">tidy</span></td><td>Each read that maps to several places is assigned to one location: the best alignment score, or else the event with the most support.</td></tr>
+<tr><td>3</td><td><code>non_coding_neighbors</code></td><td><span class="tag filter">filter</span></td><td>"Deletions" between two neighbouring non-coding or poorly annotated genes, which are often really one gene annotated as two.</td></tr>
+<tr><td>4</td><td><code>intragenic_exonic</code></td><td><span class="tag filter">filter</span></td><td>Intragenic events with both breakpoints inside exons when exons make up less than a third of the region between them. True DNA breaks would more likely fall in introns.</td></tr>
+<tr><td>5</td><td><code>min_support</code></td><td><span class="tag filter">filter</span></td><td>Fewer than 2 supporting reads.</td></tr>
+<tr><td>6</td><td><code>relative_support</code></td><td><span class="tag filter">filter</span></td><td>E-value of 0.3 or more (see <a href="#stats">Step 5</a>).</td></tr>
+<tr><td>7</td><td><code>internal_tandem_duplication</code></td><td><span class="tag rescue">rescue</span></td><td>Brings back ITDs up to 100 bp (e.g. <em>FLT3</em>-ITD, <em>BCOR</em>-ITD) with at least 10 reads and at least 7% of local coverage. These are otherwise removed as "both breakpoints in one exon".</td></tr>
+<tr><td>8</td><td><code>intronic</code></td><td><span class="tag filter">filter</span></td><td>No supporting read touches an exon (both ends intronic or intergenic).</td></tr>
+<tr><td>9</td><td><code>known_fusions</code></td><td><span class="tag rescue">rescue</span></td><td>Recurrent fusions from a supplied list (e.g. <em>BCR::ABL1</em>, <em>EML4::ALK</em>) come back if they failed only on read count and show no artifact features.</td></tr>
+<tr><td>10</td><td><code>in_vitro</code></td><td><span class="tag filter">filter</span></td><td>Events involving the top 0.2% most expressed genes (hemoglobins, collagens, etc.) with an unbalanced split-read vs. discordant-mate ratio or many mid-exon breakpoints. These are template-switching artifacts from library prep.</td></tr>
+<tr><td>11</td><td><code>spliced</code></td><td><span class="tag rescue">rescue</span></td><td>Low-support events come back if <em>both</em> breakpoints are at splice sites and another event links the same two genes.</td></tr>
+<tr><td>12</td><td><code>select_best</code></td><td><span class="tag filter">tidy</span></td><td>When several breakpoints link the same gene pair, keep the most credible one (split reads in both genes preferred, then most reads). Alternative isoforms are added back at the very end.</td></tr>
+<tr><td>13</td><td><code>marginal_read_through</code></td><td><span class="tag filter">filter</span></td><td>Read-through-like events whose breakpoints sit at the very ends of the genes (last exon of gene A joined to first exon of gene B). This is the classic normal read-through pattern. Real focal deletions tend to remove more of each gene.</td></tr>
+<tr><td>14</td><td><code>many_spliced</code></td><td><span class="tag rescue">rescue</span></td><td>If 4 or more spliced events connect the same gene pair, all of them come back. A rearrangement often makes several low-level splice isoforms.</td></tr>
+<tr><td>15</td><td><code>no_genomic_support</code></td><td><span class="tag filter">filter</span></td><td><em>Optional.</em> Removes low-confidence events not confirmed by DNA structural variant calls, when such a file is supplied.</td></tr>
+<tr><td>16</td><td><code>blacklist</code></td><td><span class="tag filter">filter</span></td><td>Breakpoints in a curated list of events seen in normal tissue (GTEx and others): recurrent read-throughs, circular RNAs, alignment hotspots.</td></tr>
+<tr><td>17</td><td><code>short_anchor</code></td><td><span class="tag filter">filter</span></td><td>The combined sequence aligned in one partner is 23 bp or less. The partner is then supported only by short, unreliable fragments.</td></tr>
+<tr><td>18</td><td><code>end_to_end</code></td><td><span class="tag filter">filter</span></td><td>Events that keep only the 3′ ends of both genes (so no promoter), unless support is strong.</td></tr>
+<tr><td>19</td><td><code>no_coverage</code></td><td><span class="tag filter">filter</span></td><td>For intronic, intragenic, or read-through breakpoints: no normal reads nearby at all, which suggests a mis-alignment into a silent region.</td></tr>
+<tr><td>20</td><td><code>homologs</code></td><td><span class="tag filter">filter</span></td><td>The two partner genes share more than 30% of their 16-base sequence "words". Reads from one gene can mis-map to its paralog.</td></tr>
+<tr><td>21</td><td><code>mismappers</code></td><td><span class="tag filter">filter</span></td><td>Arriba realigns every supporting read more permissively. If 80% or more can be explained by a single gene (e.g. a clipped SNP or error cluster), the event is removed.</td></tr>
+<tr><td>22</td><td><code>genomic_support</code></td><td><span class="tag rescue">rescue</span></td><td><em>Optional.</em> Events backed by a DNA structural variant call within 100 kb and in the same orientation come back.</td></tr>
+<tr><td>23</td><td><code>isoforms</code></td><td><span class="tag rescue">rescue</span></td><td>For fusions that passed everything, additional breakpoint isoforms of the same gene pair are added back.</td></tr>
+</tbody></table></div>
+
+<!-- ========================================================= -->
+<h2 id="confidence">10. Step 7: Confidence scoring</h2>
+<p>Each reported event gets <span class="tag high">high</span>, <span class="tag med">medium</span>, or <span class="tag low">low</span> confidence. The score reflects three things: how likely the transcript is aberrant (not seen in normal tissue), how likely it reflects a DNA rearrangement, and how likely it is not an artifact. <strong>It does not reflect oncogenic relevance.</strong> A passenger fusion in a shattered genome can be high confidence. A true tumour-suppressor-inactivating fusion is often low confidence because it is weakly expressed.</p>
+
+<div class="table-wrap"><table>
+<thead><tr><th>Situation</th><th>Default confidence</th><th>Can move up if…</th></tr></thead>
+<tbody>
+<tr><td>Event passed all filters, between distinct, non-neighbouring genes</td><td><span class="tag high">high</span></td><td>—</td></tr>
+<tr><td>E-value above 0.3 or fewer than 2 reads (e.g. present only because of a rescue)</td><td><span class="tag low">low</span></td><td>—</td></tr>
+<tr><td>Read-through / deletion between neighbouring genes</td><td><span class="tag low">low</span></td><td>≥10 reads with two kinds of evidence → <span class="tag med">medium</span>; additionally ≥10 split reads and &gt;7% of local coverage → <span class="tag high">high</span>. Other deletions in the same region → <span class="tag med">medium</span>.</td></tr>
+<tr><td>Intragenic event (both ends in one gene)</td><td><span class="tag low">low</span></td><td>Split reads with both breakpoints intronic → <span class="tag med">medium</span>/<span class="tag high">high</span>. Rescued ITDs with strong support are also raised.</td></tr>
+<tr><td>Discarded by any filter</td><td><span class="tag low">low</span> (in discarded file)</td><td>—</td></tr>
+</tbody></table></div>
+
+<p>According to the authors' documentation, about two thirds of high-confidence calls, one third of medium, and 5–10% of low-confidence calls are confirmed by a matching DNA rearrangement. That is a lower bound, since some true aberrant transcripts have no simple DNA correlate.</p>
+
+<!-- ========================================================= -->
+<h2 id="report">11. Step 8: What the report tells you</h2>
+<p>Each row of <code>fusions.tsv</code> describes one event. The 5′ partner is always listed first. The key columns, in clinical terms:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Column</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>gene1</code> / <code>gene2</code></td><td>5′ and 3′ partner. Intergenic sides show the flanking genes with distances.</td></tr>
+<tr><td><code>strand1(gene/fusion)</code></td><td>Gene's annotated strand / strand actually transcribed in the fusion. If they differ, the fusion uses antisense sequence, which is common in inactivating events and rare in activating ones.</td></tr>
+<tr><td><code>breakpoint1/2</code></td><td>Genomic coordinates of the junction (1-based).</td></tr>
+<tr><td><code>site1/2</code></td><td><code>splice-site</code>, <code>CDS</code>, <code>5'UTR</code>, <code>3'UTR</code>, <code>exon</code>, <code>intron</code>, or <code>intergenic</code>. Activating fusions usually show <code>splice-site</code> on both sides.</td></tr>
+<tr><td><code>type</code></td><td>Inferred DNA event: <code>translocation</code>, <code>deletion/read-through</code>, <code>inversion</code>, <code>duplication</code>, <code>duplication/ITD</code>, or <code>duplication/non-canonical_splicing</code> (possible circular RNA). Suffixes <code>5'-5'</code>/<code>3'-3'</code> mean head-to-head or tail-to-tail joins.</td></tr>
+<tr><td><code>split_reads1/2</code>, <code>discordant_mates</code></td><td>Supporting evidence, as described in <a href="#evidence">section 2</a>.</td></tr>
+<tr><td><code>coverage1/2</code></td><td>Normal reads at each breakpoint, used to judge the fusion's share of expression.</td></tr>
+<tr><td><code>confidence</code></td><td>high / medium / low (see <a href="#confidence">Step 7</a>).</td></tr>
+<tr><td><code>reading_frame</code></td><td><code>in-frame</code>, <code>out-of-frame</code>, or <code>stop-codon</code> (a stop codon before the junction). Determined by stitching the annotated transcripts together and translating across the junction.</td></tr>
+<tr><td><code>tags</code></td><td>Matches to a user-supplied list (e.g. known oncogenic fusions).</td></tr>
+<tr><td><code>retained_protein_domains</code></td><td>Domains kept from each partner (e.g. "Protein tyrosine kinase(100%)"). Essential for judging whether a kinase fusion is functional.</td></tr>
+<tr><td><code>fusion_transcript</code> / <code>peptide_sequence</code></td><td>Predicted junction sequence (useful for designing RT-PCR primers) and translated protein around the junction.</td></tr>
+<tr><td><code>filters</code></td><td>Which filters removed some of the reads (or, in the discarded file, the whole event).</td></tr>
+</tbody></table></div>
+
+<!-- ========================================================= -->
+<h2 id="reading">12. How to read a call: a checklist</h2>
+<ul class="checklist">
+  <li><strong>Evidence balance.</strong> At least two of <code>split_reads1</code>, <code>split_reads2</code>, and <code>discordant_mates</code> should be non-zero and roughly similar. Five or more reads that all sit in one column are suspicious.</li>
+  <li><strong>Fraction of expression.</strong> Supporting reads should usually be at least ~1% of <code>coverage1/2</code>. Be sceptical of a few reads in one of the sample's most highly expressed genes.</li>
+  <li><strong>Breakpoint sites.</strong> <code>splice-site</code> on both sides is typical of a genuine DNA-level fusion. Both sides mid-exon suggests an in vitro artifact. Exceptions include the intronic <em>ALK</em> breakpoint in some <em>EML4::ALK</em> variants, and IG/TCR enhancer-hijacking events with intergenic breakpoints.</li>
+  <li><strong>Strand and frame.</strong> For a presumed activating (gain-of-function) fusion, the gene and fusion strands should match, <code>reading_frame</code> should be <code>in-frame</code>, and essential domains (e.g. kinase) should be in <code>retained_protein_domains</code>.</li>
+  <li><strong>Type warnings.</strong> <code>deletion/read-through</code> and <code>duplication/non-canonical_splicing</code> are flagged because normal tissue makes them often. Look for corroborating evidence: high expression, a DNA deletion or copy-number change, or several events in the region.</li>
+  <li><strong>Inactivating fusions</strong> (<em>NF1</em>, <em>PTEN</em>, <em>TP53</em>, <em>RB1</em>…) need not be in frame, can involve antisense or intergenic partners, and are often low confidence because they are weakly expressed.</li>
+  <li><strong>Expected fusion missing?</strong> Look in the discarded-fusions file. The <code>filters</code> column tells you why it was removed. You can also supply a known-fusions list so that recurrent events get more sensitive treatment.</li>
+</ul>
+
+<!-- ========================================================= -->
+<h2 id="glossary">13. Glossary</h2>
+<dl class="gloss">
+  <dt>Read / mate / fragment</dt><dd>A fragment is one piece of cDNA. Paired-end sequencing reads both ends, and each end is a read (mate).</dd>
+  <dt>Alignment / mapping</dt><dd>Finding where in the reference genome a read comes from.</dd>
+  <dt>STAR</dt><dd>The splice-aware RNA-seq aligner that runs before Arriba and proposes chimeric reads.</dd>
+  <dt>Chimeric / supplementary alignment</dt><dd>A read that needs two non-adjacent genome locations to be explained. The second location is the "supplementary" part.</dd>
+  <dt>Clipping</dt><dd>When the aligner leaves the end of a read unaligned because it does not match. A clipped end at a fusion junction is the part belonging to the partner gene.</dd>
+  <dt>Anchor</dt><dd>The longer, more reliably aligned part of a split read.</dd>
+  <dt>Multi-mapper</dt><dd>A read that aligns equally well to several places (repeats, paralogs).</dd>
+  <dt>PCR duplicate</dt><dd>Copies of the same original molecule made during library amplification. They must not be counted as independent evidence.</dd>
+  <dt>Stranded library</dt><dd>A protocol that preserves which DNA strand the RNA came from, so reads reveal the transcribed strand.</dd>
+  <dt>Template switching</dt><dd>Reverse transcriptase jumping from one RNA molecule to another during cDNA synthesis. It creates chimeric cDNA that was never in the cell.</dd>
+  <dt>Read-through transcript</dt><dd>RNA polymerase continuing past the end of one gene into the next. After splicing, this gives a chimeric RNA without any DNA change.</dd>
+  <dt>k-mer</dt><dd>A short DNA "word" of length k. Arriba compares 16-mers to detect homologous genes and 3-mers to detect low-complexity sequence.</dd>
+  <dt>E-value</dt><dd>The expected number of events with at least this much support arising by chance. Lower is better.</dd>
+</dl>
+
+<!-- ========================================================= -->
+<h2 id="code-map">14. Where each step lives in the code</h2>
+<p>For readers who want to check the details or work with a bioinformatician:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Step</th><th>Source file(s)</th></tr></thead>
+<tbody>
+<tr><td>Overall order of operations</td><td><code>source/arriba.cpp</code></td></tr>
+<tr><td>Extracting split reads, discordant mates, gene-crossing reads; coverage</td><td><code>source/read_chimeric_alignments.cpp</code></td></tr>
+<tr><td>Gene/exon annotation, splice-site checks</td><td><code>source/annotation.cpp</code></td></tr>
+<tr><td>Strandedness and fragment-size estimation</td><td><code>source/read_stats.cpp</code></td></tr>
+<tr><td>Grouping into events; strand, splice-site and 5′-gene prediction</td><td><code>source/fusions.cpp</code></td></tr>
+<tr><td>E-value noise model</td><td><code>source/filter_relative_support.cpp</code></td></tr>
+<tr><td>Individual filters and rescues</td><td><code>source/filter_*.cpp</code>, <code>source/recover_*.cpp</code>, <code>source/merge_adjacent_fusions.cpp</code>, <code>source/select_best.cpp</code></td></tr>
+<tr><td>Confidence scoring</td><td><code>source/filter_genomic_support.cpp</code> (<code>assign_confidence</code>)</td></tr>
+<tr><td>Fusion type, breakpoint site, reading frame, transcript/peptide sequence, output</td><td><code>source/output_fusions.cpp</code></td></tr>
+<tr><td>Protein domains, tags</td><td><code>source/annotate_protein_domains.cpp</code>, <code>source/annotate_tags.cpp</code></td></tr>
+<tr><td>Default thresholds (all adjustable on the command line)</td><td><code>source/options.cpp</code></td></tr>
+</tbody></table></div>
+
+<footer>
+Summarised from the Arriba 2.5.1 source code and the bundled documentation (<code>documentation/</code>). Thresholds are the program defaults. Where the documentation and the code disagree, the code is used here: the bundled docs describe the <code>intragenic_exonic</code> threshold as "&gt;80% intronic", but the code default (<code>-e 0.33</code>) discards events whose region between breakpoints is less than 33% exonic.
+</footer>
+
+</main>
+</body>
+</html>
