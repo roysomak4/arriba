@@ -1,0 +1,39 @@
+# build outputs (see Makefile)
+/arriba
+/source/*.o
+/libraries/
+
+# sanitizer / debug build artifacts
+*.dSYM/
+core
+core.*
+
+# outputs of run_arriba.sh when run from the repository root
+# (anchored to the root so that test/fusions.tsv stays tracked)
+/fusions.tsv
+/fusions.discarded.tsv
+/Aligned.out.bam
+/Aligned.sortedByCoord.out.bam
+/Aligned.sortedByCoord.out.bam.bai
+/Log.out
+/Log.final.out
+/Log.progress.out
+/SJ.out.tab
+/_STARtmp/
+/tmp.*.bam
+
+# Python (prototype/fusion_viewer)
+__pycache__/
+*.py[cod]
+.venv/
+
+# R
+.Rhistory
+.RData
+
+# editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
