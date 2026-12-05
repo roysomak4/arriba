@@ -3,7 +3,7 @@ SOURCE := source
 STATIC_LIBS := $(shell mkdir -p libraries && echo libraries)
 
 # compiler flags
-CXXFLAGS := -Wall -Wno-parentheses -pthread -std=c++0x -O2
+CXXFLAGS := -Wall -Wno-parentheses -pthread -std=c++0x -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fstack-protector-strong
 
 # make a statically linked binary by default and a dynamically linked one for bioconda
 all:
@@ -18,24 +18,34 @@ arriba: $(SOURCE)/arriba.cpp $(SOURCE)/annotation.o $(SOURCE)/assembly.o $(SOURC
 	$(CXX) -c $(CXXFLAGS) $(CPPFLAGS) -I$(STATIC_LIBS)/htslib -I$(STATIC_LIBS)/tsl -o $@ $<
 
 # download and compile dependencies for a static build
-WGET := $(shell (which wget && echo "--no-check-certificate -O -") || echo "curl -k -L")
+# FETCH downloads a file into $(STATIC_LIBS) with TLS verification and aborts if its SHA-256 checksum does not match
+WGET := $(shell (which wget && echo "-q -O") || (which curl && echo "-fsSL -o"))
+SHA256SUM := $(shell (which sha256sum >/dev/null 2>&1 && echo sha256sum) || echo "shasum -a 256")
+FETCH = $(WGET) $(STATIC_LIBS)/$(notdir $(1)) '$(1)' && \
+	{ test "$$($(SHA256SUM) $(STATIC_LIBS)/$(notdir $(1)) | cut -d' ' -f1)" = '$(2)' || { echo "checksum mismatch: $(1)" >&2; exit 1; }; }
 $(STATIC_LIBS)/tsl/htrie_map.h:
-	$(WGET) 'https://github.com/Tessil/hat-trie/archive/v0.6.0.tar.gz' | tar -xzf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://github.com/Tessil/hat-trie/archive/v0.6.0.tar.gz,f3793fd46f07bdf3de67d719b602c84f66121d81aa02d9e6d53de03ae3444c80) && \
+	tar -xzf $(STATIC_LIBS)/v0.6.0.tar.gz -C $(STATIC_LIBS) && \
 	cp -r $(STATIC_LIBS)/hat-trie-*/include/tsl $(STATIC_LIBS)
 $(STATIC_LIBS)/libdeflate.a:
-	$(WGET) 'https://github.com/ebiggers/libdeflate/archive/v1.24.tar.gz' | tar -xzf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://github.com/ebiggers/libdeflate/archive/v1.24.tar.gz,ad8d3723d0065c4723ab738be9723f2ff1cb0f1571e8bfcf0301ff9661f475e8) && \
+	tar -xzf $(STATIC_LIBS)/v1.24.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/libdeflate-*/ && $(CC) -O2 -Ilib -c lib/*.c lib/*/*.c && $(AR) rcs libdeflate.a *.o && cp libdeflate.a libdeflate.h ..
 $(STATIC_LIBS)/libz.a:
-	$(WGET) 'https://zlib.net/fossils/zlib-1.3.1.tar.gz' | tar -xzf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://zlib.net/fossils/zlib-1.3.1.tar.gz,9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23) && \
+	tar -xzf $(STATIC_LIBS)/zlib-1.3.1.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/zlib-*/ && ./configure && $(MAKE) libz.a && cp zlib.h zconf.h libz.a ..
 $(STATIC_LIBS)/libbz2.a:
-	$(WGET) 'https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz' | tar -xzf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz,ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269) && \
+	tar -xzf $(STATIC_LIBS)/bzip2-1.0.8.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/bzip2-*/ && $(MAKE) libbz2.a bzip2 && cp libbz2.a bzlib.h ..
 $(STATIC_LIBS)/liblzma.a:
-	$(WGET) 'https://sourceforge.net/projects/lzmautils/files/xz-5.8.1.tar.gz' | tar -xzf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://sourceforge.net/projects/lzmautils/files/xz-5.8.1.tar.gz,507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543) && \
+	tar -xzf $(STATIC_LIBS)/xz-5.8.1.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/xz-*/ && ./configure && $(MAKE) && cp -r src/liblzma/.libs/liblzma.a src/liblzma/api/lzma src/liblzma/api/lzma.h ..
 $(STATIC_LIBS)/libhts.a: $(STATIC_LIBS)/libdeflate.a $(STATIC_LIBS)/libz.a $(STATIC_LIBS)/libbz2.a $(STATIC_LIBS)/liblzma.a
-	$(WGET) 'https://github.com/samtools/htslib/releases/download/1.22.1/htslib-1.22.1.tar.bz2' | $(STATIC_LIBS)/bzip2-*/bzip2 -d -c - | tar -xf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://github.com/samtools/htslib/releases/download/1.22.1/htslib-1.22.1.tar.bz2,3dfa6eeb71db719907fe3ef7c72cb2ec9965b20b58036547c858c89b58c342f7) && \
+	$(STATIC_LIBS)/bzip2-*/bzip2 -d -c $(STATIC_LIBS)/htslib-1.22.1.tar.bz2 | tar -xf - -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/htslib-*/ && $(MAKE) config.h && sed -i -e 's/CURL/DEFLATE/' config.h && $(MAKE) NONCONFIGURE_OBJS="" CPPFLAGS="$(CPPFLAGS) -I.." libhts.a && cp -r libhts.a htslib ..
 
 # cleanup routine
