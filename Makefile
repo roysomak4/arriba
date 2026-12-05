@@ -30,7 +30,7 @@ $(STATIC_LIBS)/tsl/htrie_map.h:
 $(STATIC_LIBS)/libdeflate.a:
 	$(call FETCH,https://github.com/ebiggers/libdeflate/archive/v1.24.tar.gz,ad8d3723d0065c4723ab738be9723f2ff1cb0f1571e8bfcf0301ff9661f475e8) && \
 	tar -xzf $(STATIC_LIBS)/v1.24.tar.gz -C $(STATIC_LIBS) && \
-	cd $(STATIC_LIBS)/libdeflate-*/ && $(CC) -O2 -Ilib -c lib/*.c lib/*/*.c && $(AR) rcs libdeflate.a *.o && cp libdeflate.a libdeflate.h ..
+	cd $(STATIC_LIBS)/libdeflate-*/ && for f in lib/*.c lib/*/*.c; do $(CC) -O2 -Ilib -c $$f -o `echo $$f | tr / _`.o || exit 1; done && $(AR) rcs libdeflate.a *.o && cp libdeflate.a libdeflate.h ..
 $(STATIC_LIBS)/libz.a:
 	$(call FETCH,https://zlib.net/fossils/zlib-1.3.1.tar.gz,9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23) && \
 	tar -xzf $(STATIC_LIBS)/zlib-1.3.1.tar.gz -C $(STATIC_LIBS) && \
