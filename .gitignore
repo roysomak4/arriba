@@ -37,3 +37,10 @@ __pycache__/
 *.swp
 *~
 .DS_Store
+
+# local working files (not for upstream)
+/private/
+
+# local test data (upstream test/ files stay tracked)
+/test/hg38/
+/test/ref_control/
