@@ -18,6 +18,7 @@ int calculate_segment_score(const alignment_t& alignment, const string& sequence
 
 	if (assembly.find(alignment.contig) == assembly.end())
 		return 0;
+	const string& contig_sequence = assembly.at(alignment.contig);
 
 	int score = 0;
 	position_t reference_position = alignment.start;
@@ -51,7 +52,8 @@ int calculate_segment_score(const alignment_t& alignment, const string& sequence
 				break;
 			case BAM_CMATCH: // we need to check for mismatches ourselves
 				for (unsigned int operation_i = 1; operation_i <= alignment.cigar.op_length(i); ++operation_i) {
-					if (sequence[read_position] == assembly.at(alignment.contig)[reference_position])
+					if ((unsigned int) read_position < sequence.size() && (unsigned int) reference_position < contig_sequence.size() && // bases beyond the read sequence or the contig (malformed input) don't score
+					    sequence[read_position] == contig_sequence[reference_position])
 						score++;
 					reference_position++;
 					read_position++;

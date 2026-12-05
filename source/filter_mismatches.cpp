@@ -14,6 +14,7 @@ void count_mismatches(const alignment_t& alignment, const string& sequence, cons
 	// calculate template length and the number of mismatches
 	mismatches = 0;
 	alignment_length = 0;
+	const string& contig_sequence = assembly.at(alignment.contig);
 	position_t reference_position = alignment.start;
 	position_t read_position = 0;
 	for (unsigned int i = 0; i < alignment.cigar.size(); ++i) {
@@ -39,8 +40,11 @@ void count_mismatches(const alignment_t& alignment, const string& sequence, cons
 			case BAM_CEQUAL:
 			case BAM_CDIFF:
 				for (unsigned int operation_i = 1; operation_i <= alignment.cigar.op_length(i); ++operation_i) {
-					if (sequence[read_position] != 'N') {
-						if (sequence[read_position] != assembly.at(alignment.contig)[reference_position])
+					if ((unsigned int) read_position >= sequence.size() || (unsigned int) reference_position >= contig_sequence.size()) {
+						mismatches++; // base lies beyond the read sequence or the contig (malformed input) => count as mismatch
+						alignment_length++;
+					} else if (sequence[read_position] != 'N') {
+						if (sequence[read_position] != contig_sequence[reference_position])
 							mismatches++;
 						alignment_length++;
 					}

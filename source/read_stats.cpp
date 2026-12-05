@@ -306,13 +306,17 @@ bool coverage_t::fragment_ends_here(const contig_t contig, const position_t star
 int coverage_t::get_coverage(const contig_t contig, const position_t position, const direction_t direction) const {
 	if ((unsigned int) contig >= coverage.size() || coverage[contig].empty())
 		return -1;
+	unsigned int window;
 	if (direction == UPSTREAM) {
 		if (position < COVERAGE_RESOLUTION)
 			return 0;
 		else
-			return coverage[contig][position/COVERAGE_RESOLUTION-1];
+			window = position/COVERAGE_RESOLUTION-1;
 	} else { // direction == DOWNSTREAM
-		return coverage[contig][position/COVERAGE_RESOLUTION+1];
+		window = position/COVERAGE_RESOLUTION+1;
 	}
+	if (window >= coverage[contig].size())
+		return 0; // position lies beyond the end of the contig (malformed input)
+	return coverage[contig][window];
 }
 
