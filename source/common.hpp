@@ -201,7 +201,7 @@ struct alignment_t {
 	cigar_t cigar;
 	string sequence;
 	gene_set_t genes;
-	alignment_t(): supplementary(false), first_in_pair(false), exonic(false), predicted_strand_ambiguous(true) {};
+	alignment_t(): supplementary(false), first_in_pair(false), exonic(false), strand(FORWARD), predicted_strand(FORWARD), predicted_strand_ambiguous(true), contig(USHRT_MAX), start(-1), end(-1) {};
 	unsigned int preclipping() const { return (cigar.operation(0) == BAM_CSOFT_CLIP || cigar.operation(0) == BAM_CHARD_CLIP) ? cigar.op_length(0) : 0; };
 	unsigned int postclipping() const { return (cigar.operation(cigar.size()-1) == BAM_CSOFT_CLIP || cigar.operation(cigar.size()-1) == BAM_CHARD_CLIP) ? cigar.op_length(cigar.size()-1) : 0; };
 };
