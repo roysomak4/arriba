@@ -614,6 +614,16 @@ unsigned int read_chimeric_alignments(const string& bam_file_path, const assembl
 			if ((bam_record->core.flag & BAM_FUNMAP) || (bam_record->core.flag & BAM_FPAIRED) && (bam_record->core.flag & BAM_FMUNMAP))
 				continue; // ignore unmapped reads
 
+		// ignore records without a contig (RNAME '*'), because the unmapped filter above does not apply to Chimeric.out.sam
+		if (bam_record->core.tid < 0 || bam_record->core.tid >= bam_header->n_targets)
+			continue;
+
+		// ignore records without a CIGAR string, because all downstream code expects at least one CIGAR operation
+		if (bam_record->core.n_cigar == 0) {
+			malformed_count++;
+			continue;
+		}
+
 		int64_t hit_index = 1;
 		if (!separate_chimeric_bam_file) { // ignore HI tag in Chimeric.out.sam, because it only contains unique hits anyway
 			uint8_t* hi_tag = bam_aux_get(bam_record, "HI");
