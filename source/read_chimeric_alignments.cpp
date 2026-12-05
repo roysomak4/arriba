@@ -661,7 +661,7 @@ unsigned int read_chimeric_alignments(const string& bam_file_path, const assembl
 			}
 			// compute coverage of discordant mates individually as if they were single-end reads
 			if (!external_duplicate_marking || !(bam_record->core.flag & BAM_FDUP)) {
-				bam_record->core.flag &= !BAM_FPAIRED;
+				bam_record->core.flag &= ~BAM_FPAIRED;
 				coverage.add_fragment(bam_record, NULL, true);
 			}
 			continue;
