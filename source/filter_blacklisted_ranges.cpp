@@ -46,7 +46,8 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 	if (contig_name.size() >= 2 && contig_name[contig_name.size()-1] == '*') { // if the contig ends on an asterisk, find the closest match
 		contig_name = contig_name.substr(0, contig_name.size()-1);
 		contig = contigs.lower_bound(contig_name);
-		if (contig_name != contig->first.substr(0, contig_name.size()))
+		if (contig == contigs.end() || // no contig sorts after the given name
+		    contig_name != contig->first.substr(0, contig_name.size()))
 			contig = contigs.end();
 	} else { // contig does not end on asterisk => look for identical name
 		contig = contigs.find(contig_name);
