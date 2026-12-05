@@ -593,6 +593,13 @@ unsigned int read_chimeric_alignments(const string& bam_file_path, const assembl
 	for (contigs_t::iterator contig = contigs.begin(); contig != contigs.end(); ++contig)
 		crash(assembly.find(contig->second) == assembly.end() && is_interesting_contig(contig->first, interesting_contigs), "could not find sequence of contig '" + contig->first + "'");
 
+	// make sure the alignments were made against the given assembly, otherwise coordinates may lie beyond the end of a contig
+	for (int target = 0; target < bam_header->n_targets; ++target) {
+		assembly_t::const_iterator contig_sequence = assembly.find(tid_to_contig[target]);
+		if (contig_sequence != assembly.end() && !contig_sequence->second.empty())
+			crash(bam_header->target_len[target] != contig_sequence->second.size(), "length of contig '" + string(bam_header->target_name[target]) + "' differs between SAM header (" + to_string(bam_header->target_len[target]) + ") and assembly (" + to_string(contig_sequence->second.size()) + "), alignments must be generated with the same assembly");
+	}
+
 	// convert viral contigs to vector of booleans for faster lookup
 	vector<bool> viral_contigs_bool(contigs.size());
 	for (contigs_t::iterator contig = contigs.begin(); contig != contigs.end(); ++contig)

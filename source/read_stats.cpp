@@ -157,6 +157,12 @@ void coverage_t::resize(const contigs_t& contigs, const assembly_t& assembly) {
 	}
 }
 
+// flag a window, unless it lies beyond the end of the contig
+static inline void flag_window(vector<bool>& windows, const int window) {
+	if ((unsigned int) window < windows.size())
+		windows[window] = true;
+}
+
 // add alignment to coverage
 void coverage_t::add_fragment(bam1_t* mate1, bam1_t* mate2, bool is_chimeric) {
 
@@ -167,6 +173,9 @@ void coverage_t::add_fragment(bam1_t* mate1, bam1_t* mate2, bool is_chimeric) {
 	if ((unsigned int) mate1->core.tid >= fragment_starts.size() || fragment_starts[mate1->core.tid].empty() ||
 	    (unsigned int) mate2->core.tid >= fragment_starts.size() || fragment_starts[mate2->core.tid].empty())
 		return; // ignore reads on uninteresting contigs
+
+	if (mate1->core.tid != mate2->core.tid)
+		return; // concordant mates must be on the same contig, because the CIGAR walk below uses a single window counter for both mates
 
 	if (mate1->core.flag & BAM_FPAIRED) { // paired-end data
 		if (!(mate1->core.flag & BAM_FPROPER_PAIR) || // discordant mates
@@ -184,9 +193,9 @@ void coverage_t::add_fragment(bam1_t* mate1, bam1_t* mate2, bool is_chimeric) {
 	// store start of fragment
 	if (!is_chimeric) { // the 'no_coverage' filter should only consider non-chimeric reads
 		if (!(mate1->core.flag & BAM_FREVERSE) || !(mate1->core.flag & BAM_FPAIRED))
-			fragment_starts[mate1->core.tid][mate1->core.pos/COVERAGE_RESOLUTION] = true;
+			flag_window(fragment_starts[mate1->core.tid], mate1->core.pos/COVERAGE_RESOLUTION);
 		else
-			fragment_starts[mate2->core.tid][mate2->core.pos/COVERAGE_RESOLUTION] = true;
+			flag_window(fragment_starts[mate2->core.tid], mate2->core.pos/COVERAGE_RESOLUTION);
 	}
 
 	// compute coverage from CIGAR string
@@ -245,6 +254,8 @@ void coverage_t::add_fragment(bam1_t* mate1, bam1_t* mate2, bool is_chimeric) {
 		// increase coverage counter of windows that CIGAR element overlaps with
 		if (bam_cigar_type(bam_cigar_op(cigar_op)) & 1/*consume query*/) {
 			while (window <= position/COVERAGE_RESOLUTION) {
+				if ((unsigned int) window >= coverage[contig].size())
+					break; // alignment extends beyond the end of the contig
 				if (coverage[contig][window] < USHRT_MAX)
 					if (position - window * COVERAGE_RESOLUTION >= COVERAGE_RESOLUTION/2) // read must overlap at least half of the window
 						coverage[contig][window]++;
@@ -259,9 +270,9 @@ void coverage_t::add_fragment(bam1_t* mate1, bam1_t* mate2, bool is_chimeric) {
 	// store end of fragment
 	if (!is_chimeric) { // the 'no_coverage' filter should only consider non-chimeric reads
 		if ((mate1->core.flag & BAM_FREVERSE) || !(mate1->core.flag & BAM_FPAIRED))
-			fragment_ends[mate1->core.tid][(position1-1)/COVERAGE_RESOLUTION] = true;
+			flag_window(fragment_ends[mate1->core.tid], (position1-1)/COVERAGE_RESOLUTION);
 		else
-			fragment_ends[mate2->core.tid][(position2-1)/COVERAGE_RESOLUTION] = true;
+			flag_window(fragment_ends[mate2->core.tid], (position2-1)/COVERAGE_RESOLUTION);
 	}
 }
 
