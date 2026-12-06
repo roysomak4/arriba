@@ -88,6 +88,14 @@ int main(int argc, char **argv) {
 	// parse command-line options
 	options_t options = parse_arguments(argc, argv);
 
+	// regenerate the HTML report of the fusion viewer from existing JSON data
+	if (!options.viewer_json_file.empty()) {
+		cout << get_time_string() << " Writing fusion viewer report to '" << options.viewer_file << "' from '" << options.viewer_json_file << "'" << endl;
+		write_viewer_html(options.viewer_json_file, options.viewer_file);
+		cout << get_time_string() << " Done" << endl;
+		return 0;
+	}
+
 	// load sequences of contigs from assembly
 	if (!options.filters.at("uninteresting_contigs"))
 		options.interesting_contigs = "*"; // load all contigs when the filter is disabled
@@ -104,7 +112,7 @@ int main(int argc, char **argv) {
 	transcript_annotation_t transcript_annotation;
 	exon_annotation_t exon_annotation;
 	unordered_map<string,gene_t> gene_names;
-	read_annotation_gtf(options.gene_annotation_file, options.gtf_features, contigs, original_contig_names, assembly, gene_annotation, transcript_annotation, exon_annotation, gene_names);
+	read_annotation_gtf(options.gene_annotation_file, options.gtf_features, contigs, original_contig_names, assembly, gene_annotation, transcript_annotation, exon_annotation, gene_names, !options.viewer_file.empty());
 
 	// sort genes and exons by coordinate (make index)
 	exon_annotation_index_t exon_annotation_index;
@@ -602,7 +610,22 @@ int main(int argc, char **argv) {
 	}
 
 	cout << get_time_string() << " Writing fusions to file '" << options.output_file << "' " << endl;
-	write_fusions_to_file(fusions, options.output_file, coverage, assembly, gene_annotation_index, exon_annotation_index, original_contig_names, tags, protein_domain_annotation_index, max_mate_gap, options.max_itd_length, true, options.fill_sequence_gaps, false);
+	viewer_json_t viewer(coverage, exon_annotation_index, protein_domain_annotation_index, original_contig_names);
+	write_fusions_to_file(fusions, options.output_file, coverage, assembly, gene_annotation_index, exon_annotation_index, original_contig_names, tags, protein_domain_annotation_index, max_mate_gap, options.max_itd_length, true, options.fill_sequence_gaps, false, options.viewer_file.empty() ? NULL : &viewer);
+
+	if (!options.viewer_file.empty()) {
+		const string viewer_json_file = get_viewer_json_file_name(options.viewer_file);
+		vector<string> database_files = { options.protein_domains_file, options.blacklist_file, options.known_fusions_file };
+		const string cytobands_file = find_cytobands_file(database_files);
+		if (cytobands_file.empty())
+			cout << get_time_string() << " No cytobands file found next to the database files, the report will not show ideograms" << endl;
+		else
+			cout << get_time_string() << " Loading cytobands from '" << cytobands_file << "'" << endl;
+		cout << get_time_string() << " Writing fusion viewer data to '" << viewer_json_file << "'" << endl;
+		viewer.write(viewer_json_file, cytobands_file, options.rna_bam_file.substr(options.rna_bam_file.find_last_of('/') + 1), options.output_file, options.gene_annotation_file, options.protein_domains_file, options.rna_bam_file);
+		cout << get_time_string() << " Writing fusion viewer report to '" << options.viewer_file << "'" << endl;
+		write_viewer_html(viewer_json_file, options.viewer_file);
+	}
 
 	if (options.discarded_output_file != "") {
 		cout << get_time_string() << " Writing discarded fusions to file '" << options.discarded_output_file << "'" << endl;

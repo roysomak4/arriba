@@ -1040,7 +1040,7 @@ void fill_gaps_in_fusion_transcript_sequence(string& transcript_sequence, vector
 	}
 }
 
-void write_fusions_to_file(fusions_t& fusions, const string& output_file, const coverage_t& coverage, const assembly_t& assembly, gene_annotation_index_t& gene_annotation_index, exon_annotation_index_t& exon_annotation_index, vector<string> original_contig_names, const tags_t& tags, const protein_domain_annotation_index_t& protein_domain_annotation_index, const int max_mate_gap, const unsigned int max_itd_length, const bool print_extra_info, const bool fill_sequence_gaps, const bool write_discarded_fusions) {
+void write_fusions_to_file(fusions_t& fusions, const string& output_file, const coverage_t& coverage, const assembly_t& assembly, gene_annotation_index_t& gene_annotation_index, exon_annotation_index_t& exon_annotation_index, vector<string> original_contig_names, const tags_t& tags, const protein_domain_annotation_index_t& protein_domain_annotation_index, const int max_mate_gap, const unsigned int max_itd_length, const bool print_extra_info, const bool fill_sequence_gaps, const bool write_discarded_fusions, viewer_json_t* viewer) {
 
 	// make a vector of pointers to all fusions
 	// the vector will hold the fusions in sorted order
@@ -1163,34 +1163,60 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 				fusion_peptide_sequence = ".";
 		}
 
-		// write line to output file
-		out << gene_to_name(gene_5, contig_5, breakpoint_5, gene_annotation_index) << "\t" << gene_to_name(gene_3, contig_3, breakpoint_3, gene_annotation_index) << "\t"
-		    << get_fusion_strand(strand_5, gene_5, (**fusion).predicted_strands_ambiguous) << "\t" << get_fusion_strand(strand_3, gene_3, (**fusion).predicted_strands_ambiguous) << "\t"
-		    << original_contig_names[contig_5] << ":" << (breakpoint_5+1) << "\t" << original_contig_names[contig_3] << ":" << (breakpoint_3+1) << "\t"
-		    << site_5 << "\t" << site_3 << "\t"
-		    << get_fusion_type(**fusion, max_itd_length) << "\t" << split_reads_5 << "\t" << split_reads_3 << "\t" << (**fusion).discordant_mates << "\t"
-		    << ((coverage_5 >= 0) ? to_string(static_cast<long long int>(coverage_5)) : ".") << "\t" << ((coverage_3 >= 0) ? to_string(static_cast<long long int>(coverage_3)) : ".") << "\t"
-		    << confidence << "\t"
-		    << reading_frame;
+		// compute the remaining columns
+		const string gene_name_5 = gene_to_name(gene_5, contig_5, breakpoint_5, gene_annotation_index);
+		const string gene_name_3 = gene_to_name(gene_3, contig_3, breakpoint_3, gene_annotation_index);
+		const string fusion_strand_5 = get_fusion_strand(strand_5, gene_5, (**fusion).predicted_strands_ambiguous);
+		const string fusion_strand_3 = get_fusion_strand(strand_3, gene_3, (**fusion).predicted_strands_ambiguous);
+		const string fusion_type = get_fusion_type(**fusion, max_itd_length);
 
-		out << "\t";
+		string tags_column = ".";
 		if (!tags.empty())
-			out << annotate_tags(**fusion, tags, max_mate_gap);
-		else
-			out << ".";
+			tags_column = annotate_tags(**fusion, tags, max_mate_gap);
 
-		out << "\t";
+		string protein_domains_column = ".";
 		if (!protein_domain_annotation_index.empty()) {
 			string protein_domains_5 = annotate_retained_protein_domains(contig_5, breakpoint_5, strand_5, (**fusion).predicted_strands_ambiguous, gene_5, direction_5, protein_domain_annotation_index);
 			string protein_domains_3 = annotate_retained_protein_domains(contig_3, breakpoint_3, strand_3, (**fusion).predicted_strands_ambiguous, gene_3, direction_3, protein_domain_annotation_index);
-			if (!protein_domains_5.empty() || ! protein_domains_3.empty()) {
-				out << protein_domains_5 << "|" << protein_domains_3;
-			} else {
-				out << ".";
-			}
-		} else {
-			out << ".";
+			if (!protein_domains_5.empty() || ! protein_domains_3.empty())
+				protein_domains_column = protein_domains_5 + "|" + protein_domains_3;
 		}
+
+		// count the number of reads discarded by a given filter
+		map<string,unsigned int> filters;
+		if ((**fusion).filter != FILTER_none)
+			filters[FILTERS[(**fusion).filter]] = 0;
+		vector<chimeric_alignments_t::iterator> all_supporting_reads;
+		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).split_read1_list.begin(), (**fusion).split_read1_list.end());
+		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).split_read2_list.begin(), (**fusion).split_read2_list.end());
+		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).discordant_mate_list.begin(), (**fusion).discordant_mate_list.end());
+		for (auto chimeric_alignment = all_supporting_reads.begin(); chimeric_alignment != all_supporting_reads.end(); ++chimeric_alignment)
+			if ((**chimeric_alignment).second.filter != FILTER_none)
+				filters[FILTERS[(**chimeric_alignment).second.filter]]++;
+		string filters_column;
+		if (filters.empty()) {
+			filters_column = ".";
+		} else {
+			for (auto filter = filters.begin(); filter != filters.end(); ++filter) {
+				if (filter != filters.begin())
+					filters_column += ",";
+				filters_column += filter->first;
+				if (filter->second != 0)
+					filters_column += "(" + to_string(static_cast<long long int>(filter->second)) + ")";
+			}
+		}
+
+		// write line to output file
+		out << gene_name_5 << "\t" << gene_name_3 << "\t"
+		    << fusion_strand_5 << "\t" << fusion_strand_3 << "\t"
+		    << original_contig_names[contig_5] << ":" << (breakpoint_5+1) << "\t" << original_contig_names[contig_3] << ":" << (breakpoint_3+1) << "\t"
+		    << site_5 << "\t" << site_3 << "\t"
+		    << fusion_type << "\t" << split_reads_5 << "\t" << split_reads_3 << "\t" << (**fusion).discordant_mates << "\t"
+		    << ((coverage_5 >= 0) ? to_string(static_cast<long long int>(coverage_5)) : ".") << "\t" << ((coverage_3 >= 0) ? to_string(static_cast<long long int>(coverage_3)) : ".") << "\t"
+		    << confidence << "\t"
+		    << reading_frame << "\t"
+		    << tags_column << "\t"
+		    << protein_domains_column;
 
 		// convert closest genomic breakpoints to strings of the format <chr>:<position>(<distance to transcriptomic breakpoint>)
 		out << "\t";
@@ -1204,18 +1230,6 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 		else
 			out << ".";
 
-		// count the number of reads discarded by a given filter
-		map<string,unsigned int> filters;
-		if ((**fusion).filter != FILTER_none)
-			filters[FILTERS[(**fusion).filter]] = 0;
-		vector<chimeric_alignments_t::iterator> all_supporting_reads;
-		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).split_read1_list.begin(), (**fusion).split_read1_list.end());
-		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).split_read2_list.begin(), (**fusion).split_read2_list.end());
-		all_supporting_reads.insert(all_supporting_reads.end(), (**fusion).discordant_mate_list.begin(), (**fusion).discordant_mate_list.end());
-		for (auto chimeric_alignment = all_supporting_reads.begin(); chimeric_alignment != all_supporting_reads.end(); ++chimeric_alignment)
-			if ((**chimeric_alignment).second.filter != FILTER_none)
-				filters[FILTERS[(**chimeric_alignment).second.filter]]++;
-
 		// print gene IDs and transcript IDs
 		out << "\t" << ((gene_5->is_dummy) ? "." : gene_5->gene_id)
 		    << "\t" << ((gene_3->is_dummy) ? "." : gene_3->gene_id);
@@ -1225,18 +1239,7 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 		out << "\t" << ((direction_5 == UPSTREAM) ? "upstream" : "downstream") << "\t" << ((direction_3 == UPSTREAM) ? "upstream" : "downstream");
 
 		// output filters
-		out << "\t";
-		if (filters.empty()) {
-			out << ".";
-		} else {
-			for (auto filter = filters.begin(); filter != filters.end(); ++filter) {
-				if (filter != filters.begin())
-					out << ",";
-				out << filter->first;
-				if (filter->second != 0)
-					out << "(" << filter->second << ")";
-			}
-		}
+		out << "\t" << filters_column;
 
 		// print transcript and peptide sequences
 		out << "\t" << transcript_sequence << "\t" << fusion_peptide_sequence;
@@ -1251,6 +1254,31 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 			}
 		} else {
 			out << ".";
+		}
+
+		// pass the same values to the fusion viewer
+		if (viewer != NULL) {
+			viewer_row_t row;
+			row.fusion = *fusion;
+			row.gene[0] = gene_5; row.gene[1] = gene_3;
+			row.gene_name[0] = gene_name_5; row.gene_name[1] = gene_name_3;
+			row.contig[0] = contig_5; row.contig[1] = contig_3;
+			row.breakpoint[0] = breakpoint_5; row.breakpoint[1] = breakpoint_3;
+			row.direction[0] = direction_5; row.direction[1] = direction_3;
+			row.strand[0] = fusion_strand_5; row.strand[1] = fusion_strand_3;
+			row.site[0] = site_5; row.site[1] = site_3;
+			row.split_reads[0] = split_reads_5; row.split_reads[1] = split_reads_3;
+			row.coverage[0] = coverage_5; row.coverage[1] = coverage_3;
+			row.transcript[0] = transcript_5; row.transcript[1] = transcript_3;
+			row.type = fusion_type;
+			row.confidence = confidence;
+			row.reading_frame = reading_frame;
+			row.tags = tags_column;
+			row.retained_protein_domains = protein_domains_column;
+			row.filters = filters_column;
+			row.fusion_transcript = transcript_sequence;
+			row.peptide_sequence = fusion_peptide_sequence;
+			viewer->add_fusion(row);
 		}
 
 		out << endl;

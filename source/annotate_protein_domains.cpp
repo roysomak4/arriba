@@ -1,3 +1,4 @@
+#include <cctype>
 #include <map>
 #include <set>
 #include <string>
@@ -87,6 +88,18 @@ void load_protein_domains(const string& filename, const contigs_t& contigs, cons
 			for (string::size_type pos = 0; pos < protein_domain.name.size(); ++pos)
 				if (protein_domain.name[pos] < '!' || protein_domain.name[pos] > '~' || protein_domain.name[pos] == ',' || protein_domain.name[pos] == '|')
 					protein_domain.name[pos] = '_';
+
+			// optional attributes for the fusion viewer
+			// the colour ends up in a style attribute of the HTML report => only accept hex colours to prevent CSS injection
+			if (attributes.find("protein_domain_id=") != string::npos) // optional attribute => check presence first to avoid a warning
+				get_gff3_attribute(attributes, "protein_domain_id", protein_domain.id);
+			if (attributes.find("color=") != string::npos && get_gff3_attribute(attributes, "color", protein_domain.color)) {
+				bool valid_color = protein_domain.color.size() >= 4 && protein_domain.color.size() <= 9 && protein_domain.color[0] == '#';
+				for (string::size_type pos = 1; pos < protein_domain.color.size() && valid_color; ++pos)
+					valid_color = isxdigit(protein_domain.color[pos]);
+				if (!valid_color)
+					protein_domain.color.clear();
+			}
 
 			// map protein domain to gene by gene ID or name
 			auto find_gene_by_id = gene_ids.find(strip_ensembl_version_number(gene_id));

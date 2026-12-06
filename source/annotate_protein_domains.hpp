@@ -12,6 +12,8 @@ using namespace std;
 struct protein_domain_annotation_record_t: public annotation_record_t {
 	gene_t gene;
 	string name;
+	string id; // protein_domain_id (only used by the fusion viewer)
+	string color; // validated hex colour, empty if missing or malformed (only used by the fusion viewer)
 };
 typedef annotation_t<protein_domain_annotation_record_t> protein_domain_annotation_t;
 typedef protein_domain_annotation_record_t* protein_domain_t;

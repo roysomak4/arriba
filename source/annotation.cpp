@@ -147,6 +147,26 @@ bool get_gtf_attribute(const string& attributes, const vector<string>& attribute
 	return true;
 }
 
+// extract all values of an optional attribute (e.g., "tag") without warning when it is missing
+void get_optional_gtf_attributes(const string& attributes, const string& attribute_name, vector<string>& attribute_values) {
+	const string pattern = attribute_name + " \"";
+	for (size_t start = attributes.find(pattern); start < attributes.size(); start = attributes.find(pattern, start + 1)) {
+		if (start > 0 && attributes[start-1] != ' ' && attributes[start-1] != ';')
+			continue; // the attribute name is only the suffix of another attribute name
+		size_t value_start = start + pattern.size();
+		size_t value_end = attributes.find('"', value_start);
+		if (value_end >= attributes.size())
+			break;
+		attribute_values.push_back(attributes.substr(value_start, value_end - value_start));
+	}
+}
+
+string get_optional_gtf_attribute(const string& attributes, const string& attribute_name) {
+	vector<string> attribute_values;
+	get_optional_gtf_attributes(attributes, attribute_name, attribute_values);
+	return attribute_values.empty() ? "" : attribute_values[0];
+}
+
 bool sort_exons_by_coordinate(const exon_annotation_record_t* exon1, const exon_annotation_record_t* exon2) {
 	return *exon1 < *exon2;
 }
@@ -158,7 +178,7 @@ struct coding_region_t {
 	string transcript_id;
 };
 
-void read_annotation_gtf(const string& filename, const string& gtf_features_string, contigs_t& contigs, vector<string>& original_contig_names, const assembly_t& assembly, gene_annotation_t& gene_annotation, transcript_annotation_t& transcript_annotation, exon_annotation_t& exon_annotation, unordered_map<string,gene_t>& gene_names) {
+void read_annotation_gtf(const string& filename, const string& gtf_features_string, contigs_t& contigs, vector<string>& original_contig_names, const assembly_t& assembly, gene_annotation_t& gene_annotation, transcript_annotation_t& transcript_annotation, exon_annotation_t& exon_annotation, unordered_map<string,gene_t>& gene_names, const bool load_transcript_details) {
 
 	gtf_features_t gtf_features;
 	parse_gtf_features(gtf_features_string, gtf_features);
@@ -234,6 +254,16 @@ void read_annotation_gtf(const string& filename, const string& gtf_features_stri
 					transcript_annotation_record.first_exon = NULL; // is set once we have loaded all exons
 					transcript_annotation_record.last_exon = NULL; // is set once we have loaded all exons
 					transcript_annotation_record.coding_length = 0;
+					if (load_transcript_details) { // names, biotypes and tags are only needed by the fusion viewer
+						transcript_annotation_record.display_name = get_optional_gtf_attribute(attributes, "transcript_name");
+						transcript_annotation_record.biotype = get_optional_gtf_attribute(attributes, "transcript_type");
+						if (transcript_annotation_record.biotype.empty())
+							transcript_annotation_record.biotype = get_optional_gtf_attribute(attributes, "transcript_biotype");
+						vector<string> tags;
+						get_optional_gtf_attributes(attributes, "tag", tags);
+						for (auto tag = tags.begin(); tag != tags.end(); ++tag)
+							transcript_annotation_record.tags += ((tag == tags.begin()) ? "" : ",") + *tag;
+					}
 					transcript_annotation.push_back(transcript_annotation_record);
 					transcript = &(*transcript_annotation.rbegin());
 				}

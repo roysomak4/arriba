@@ -167,6 +167,7 @@ struct transcript_annotation_record_t {
 	exon_t first_exon;
 	exon_t last_exon;
 	unsigned int coding_length;
+	string display_name, biotype, tags; // only loaded for the fusion viewer (-w): transcript_name, transcript_type and comma-separated tags from the GTF file
 };
 typedef annotation_t<transcript_annotation_record_t> transcript_annotation_t;
 typedef transcript_annotation_record_t* transcript_t;
