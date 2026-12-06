@@ -144,22 +144,27 @@ string annotate_retained_protein_domains(const contig_t contig, const position_t
 	if (contig >= protein_domain_annotation_index.size())
 		return "";
 
+	// collect the protein domains of the gene
+	// a domain is listed in the index at every feature boundary it spans => use a set to count each domain only once
+	set<protein_domain_t> gene_protein_domains;
+	for (auto protein_domains = protein_domain_annotation_index[contig].lower_bound(gene->start); protein_domains != protein_domain_annotation_index[contig].end() && protein_domains->first <= gene->end; ++protein_domains)
+		for (auto protein_domain = protein_domains->second.begin(); protein_domain != protein_domains->second.end(); ++protein_domain)
+			if ((**protein_domain).gene == gene)
+				gene_protein_domains.insert(*protein_domain);
+
 	// find all protein domains located in the retained part of gene
 	map< string/*domain name*/, pair<unsigned int/*length*/,unsigned int/*retained bases*/> > retained_protein_domains;
-	for (auto protein_domains = protein_domain_annotation_index[contig].lower_bound(gene->start); protein_domains != protein_domain_annotation_index[contig].end() && protein_domains->first <= gene->end; ++protein_domains)
-		for (auto protein_domain = protein_domains->second.begin(); protein_domain != protein_domains->second.end(); ++protein_domain) {
-			if ((**protein_domain).gene == gene) {
-				unsigned int length = (**protein_domain).end - (**protein_domain).start + 1;
-				unsigned int retained_bases = 0;
-				if (direction == UPSTREAM && (**protein_domain).end >= breakpoint)
-					retained_bases = (**protein_domain).end - max((**protein_domain).start, breakpoint) + 1;
-				else if (direction == DOWNSTREAM && (**protein_domain).start <= breakpoint)
-					retained_bases = min((**protein_domain).end, breakpoint) - (**protein_domain).start + 1;
-				pair<unsigned int,unsigned int>& retained_protein_domain = retained_protein_domains[(**protein_domain).name];
-				retained_protein_domain.first += length;
-				retained_protein_domain.second += retained_bases;
-			}
-		}
+	for (auto protein_domain = gene_protein_domains.begin(); protein_domain != gene_protein_domains.end(); ++protein_domain) {
+		unsigned int length = (**protein_domain).end - (**protein_domain).start + 1;
+		unsigned int retained_bases = 0;
+		if (direction == UPSTREAM && (**protein_domain).end >= breakpoint)
+			retained_bases = (**protein_domain).end - max((**protein_domain).start, breakpoint) + 1;
+		else if (direction == DOWNSTREAM && (**protein_domain).start <= breakpoint)
+			retained_bases = min((**protein_domain).end, breakpoint) - (**protein_domain).start + 1;
+		pair<unsigned int,unsigned int>& retained_protein_domain = retained_protein_domains[(**protein_domain).name];
+		retained_protein_domain.first += length;
+		retained_protein_domain.second += retained_bases;
+	}
 
 	// concatenate tags to comma-separated string
 	string result;
