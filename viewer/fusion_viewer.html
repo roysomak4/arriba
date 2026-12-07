@@ -352,6 +352,15 @@ function text(parent, x, y, str, attrs = {}) {
 }
 
 /* draw_fusions.R getDarkColor(): every channel minus 100 */
+function textOn(hex) {
+  // dark or white text, whichever contrasts more with the given background
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return C.ink;
+  const v = parseInt(m[1], 16);
+  const lum = (h) => { const [r, g, b] = [16, 8, 0].map((s) => { const c = ((h >> s) & 255) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const L = lum(v), dark = lum(0x1b2320);
+  return (L + 0.05) / (dark + 0.05) >= 1.05 / (L + 0.05) ? "#1b2320" : "#ffffff";
+}
 function darken(hex, delta = -100) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return hex;
@@ -453,7 +462,7 @@ function rows(hasCov) {
     chrTitle: 16, band: 33, ideo: 47, ideoH: 14, braceTop: 64, braceBot: 82,
     bpLbl: 100, covTop: 128 - 0, covBot: 188,
     gene: 222 - d, geneName: 258 - d, txName: 273 - d, bend: 290 - d,
-    fusionTop: 308 - d, fusion: 324 - d, seq: 360 - d, scale: 392 - d, H: 412 - d,
+    fusionTop: 308 - d, fusion: 324 - d, seq: 360 - d, scale: 392 - d, reads: 408 - d, H: 462 - d,
   };
 }
 
@@ -546,6 +555,7 @@ function renderStructure() {
     // scale bar per gene (exonic scale)
     scaleBar(host, P[n].x0, Y.scale, k[n], n === 0 && state.squish);
   });
+  readLegend(host, f, P[1].x1, Y.reads);
 
   // coverage axis
   if (hasCov) {
@@ -673,6 +683,24 @@ function drawIdeogram(host, side, n, P, bx, inner, Y) {
   svg("path", { d, fill: "none", stroke: C.ink, "stroke-width": 1 }, host);
 }
 
+function readLegend(host, f, right, y) {
+  // supporting read counts as badges, bottom right, same colours as the reads card
+  const g = svg("g", {}, host);
+  const pad = 8, gap = 8, h = 44;
+  let x = 0;
+  readEvidence(f).forEach(([full, label, v, c], i) => {
+    if (i) x += gap;
+    const ink = textOn(c);
+    const b = svg("g", { "data-tip": `${full}: ${fmt(v)}` }, g);
+    const bg = svg("rect", { x, y: 0, height: h, rx: 6, fill: c }, b);
+    const t = text(b, x + pad, 15, label, { "font-size": 9.5, "font-weight": 700, "letter-spacing": "0.03em", fill: ink, opacity: 0.85 });
+    const n = text(b, x + pad, 35, fmt(v), { "font-size": 17, "font-weight": 700, fill: ink });
+    const w = Math.max(56, pad * 2 + Math.max(t.getComputedTextLength(), n.getComputedTextLength()));
+    bg.setAttribute("width", w);
+    x += w;
+  });
+  g.setAttribute("transform", `translate(${right - x},${y})`);
+}
 function scaleBar(host, x, y, k, note) {
   const target = 90 / k;  // bp in 90 px of exon
   const p = Math.pow(10, Math.floor(Math.log10(target)));
@@ -981,14 +1009,18 @@ function renderSummary() {
     ${sim ? `<div class="banner">Coverage in this demo is simulated because no BAM file was supplied. Exons, transcripts, protein domains and read counts come from the real input files.</div>` : ""}`;
 }
 
+function readEvidence(f) {
+  // [card label, short label, count, colour]; shared by the reads card and the structure plot
+  return [
+    ["Split reads at breakpoint1", "Split R1", f.sides[0].splitReads, C.g1],
+    ["Split reads at breakpoint2", "Split R2", f.sides[1].splitReads, C.g2],
+    ["Discordant mates", "Discord Mates", f.discordantMates, C.muted],
+  ];
+}
 function renderReads() {
   const f = fusion();
   const [a, b] = f.sides;
-  const vals = [
-    ["Split reads at breakpoint1", a.splitReads, C.g1],
-    ["Split reads at breakpoint2", b.splitReads, C.g2],
-    ["Discordant mates", f.discordantMates, C.muted],
-  ];
+  const vals = readEvidence(f).map(([k, , v, c]) => [k, v, c]);
   const total = vals.reduce((s, v) => s + v[1], 0);
   const max = Math.max(1, ...vals.map((v) => v[1]));
   const kinds = vals.filter((v) => v[1] > 0).length;
