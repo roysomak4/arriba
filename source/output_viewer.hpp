@@ -3,6 +3,7 @@
 
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "common.hpp"
 #include "annotation.hpp"
@@ -42,6 +43,8 @@ struct viewer_row_t {
 class viewer_json_t {
 	public:
 		viewer_json_t(const coverage_t& coverage, const exon_annotation_index_t& exon_annotation_index, const protein_domain_annotation_index_t& protein_domain_annotation_index, const vector<string>& original_contig_names);
+		// loads RefSeq IDs of Ensembl transcripts (GENCODE metadata format: Ensembl ID, RefSeq ID, [protein ID]); returns the number of transcripts
+		unsigned int load_refseq_ids(const string& refseq_file);
 		void add_fusion(const viewer_row_t& row);
 		// writes the complete JSON document; cytobands_file may be empty
 		void write(const string& output_file, const string& cytobands_file, const string& sample_name, const string& fusions_file, const string& annotation_file, const string& protein_domains_file, const string& alignments_file) const;
@@ -52,6 +55,8 @@ class viewer_json_t {
 		const vector<string>& original_contig_names;
 		ostringstream fusions_json;
 		unsigned int fusion_count;
+		unordered_map< string, vector<string> > refseq_ids; // Ensembl transcript ID => RefSeq transcript IDs
+		string refseq_file;
 };
 
 // embeds JSON produced by viewer_json_t into the viewer template and writes a standalone HTML report

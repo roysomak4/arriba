@@ -611,6 +611,11 @@ int main(int argc, char **argv) {
 
 	cout << get_time_string() << " Writing fusions to file '" << options.output_file << "' " << endl;
 	viewer_json_t viewer(coverage, exon_annotation_index, protein_domain_annotation_index, original_contig_names);
+	if (!options.refseq_file.empty()) {
+		cout << get_time_string() << " Loading RefSeq IDs from '" << options.refseq_file << "'" << endl;
+		const unsigned int refseq_transcripts = viewer.load_refseq_ids(options.refseq_file);
+		cout << get_time_string() << " Loaded RefSeq IDs of " << refseq_transcripts << " transcripts" << endl;
+	}
 	write_fusions_to_file(fusions, options.output_file, coverage, assembly, gene_annotation_index, exon_annotation_index, original_contig_names, tags, protein_domain_annotation_index, max_mate_gap, options.max_itd_length, true, options.fill_sequence_gaps, false, options.viewer_file.empty() ? NULL : &viewer);
 
 	if (!options.viewer_file.empty()) {

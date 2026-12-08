@@ -146,6 +146,7 @@ button, select, input { font: inherit; color: inherit; }
 .summary h1 .g1 { color: var(--g1-ink); }
 .summary h1 .g2 { color: var(--g2-ink); }
 .summary h1 .sep { color: var(--muted); font-weight: 400; margin: 0 0.08em; }
+.summary h1 .exn { font-size: 0.5em; font-weight: 700; color: var(--muted); margin-left: 0.25em; letter-spacing: 0; }
 .loci { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: var(--step--1); }
 .loci b { color: var(--ink); font-weight: 700; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -164,6 +165,9 @@ button, select, input { font: inherit; color: inherit; }
 .controls select { max-width: 100%; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); font-size: var(--step--1); }
 .tx-pick { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tx-pick span { font-size: var(--step--1); color: var(--muted); }
+.tx-pick .tx-detail { font-family: var(--font-mono); font-size: 0.75rem; overflow-wrap: anywhere; }
+.tx-note { font-size: var(--step--1); color: var(--ink); border-left: 3px solid var(--warn); padding: 2px 0 2px 8px; }
+.tx-note[hidden] { display: none; }
 .btn { border: 1px solid var(--line); background: var(--surface-2); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: var(--step--1); }
 .btn:hover { border-color: var(--accent); }
 .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -260,9 +264,11 @@ footer { font-size: var(--step--1); color: var(--muted); }
       </div>
       <div class="panel-body">
         <div class="controls">
-          <label class="tx-pick" for="tx-0"><span id="tx-0-label">5′ transcript</span><select id="tx-0"></select></label>
-          <label class="tx-pick" for="tx-1"><span id="tx-1-label">3′ transcript</span><select id="tx-1"></select></label>
+          <label class="tx-pick" for="tx-0"><span id="tx-0-label">5′ transcript</span><select id="tx-0"></select><span class="tx-detail" id="tx-0-detail"></span></label>
+          <label class="tx-pick" for="tx-1"><span id="tx-1-label">3′ transcript</span><select id="tx-1"></select><span class="tx-detail" id="tx-1-detail"></span></label>
+          <button class="btn" id="tx-mane" type="button"></button>
         </div>
+        <div class="tx-note" id="tx-note" hidden></div>
         <div class="controls">
           <label for="opt-squish"><input type="checkbox" id="opt-squish" checked> Squish introns</label>
           <label for="opt-labels"><input type="checkbox" id="opt-labels" checked> Exon numbers</label>
@@ -393,7 +399,7 @@ const giemsa = (g) => {
 const state = {
   fi: 0, squish: true, labels: true, shade: true, circosMin: "medium",
   conf: new Set(["high", "medium", "low"]), search: "",
-  tx: {}, view: {},
+  tx: {}, view: {}, allTx: {},
 };
 const key = (n) => `${state.fi}:${n}`;
 const fusion = () => DATA.fusions[state.fi];
@@ -456,13 +462,14 @@ function geneModel(side, tx, squish) {
 }
 
 /* ------------------------------------------------------------ layout constants */
-function rows(hasCov) {
+function rows(hasCov, hasIdeo) {
   const d = hasCov ? 0 : 64;
+  const t = hasIdeo ? 0 : 78; // no ideograms (no cytobands) => drop the band reserved for them
   return {
     chrTitle: 16, band: 33, ideo: 47, ideoH: 14, braceTop: 64, braceBot: 82,
-    bpLbl: 100, covTop: 128 - 0, covBot: 188,
-    gene: 222 - d, geneName: 258 - d, txName: 273 - d, bend: 290 - d,
-    fusionTop: 308 - d, fusion: 324 - d, seq: 360 - d, scale: 392 - d, reads: 408 - d, H: 462 - d,
+    bpLbl: 100 - t, covTop: 128 - t, covBot: 188 - t,
+    gene: 222 - d - t, geneName: 258 - d - t, txName: 273 - d - t, bend: 290 - d - t,
+    fusionTop: 308 - d - t, fusion: 324 - d - t, seq: 360 - d - t, scale: 392 - d - t, reads: 408 - d - t, H: 462 - d - t,
   };
 }
 
@@ -474,7 +481,8 @@ function renderStructure() {
   const W = Math.max(760, $("#structure-wrap").clientWidth);
   const models = f.sides.map((s, n) => geneModel(s, currentTx(f, n), state.squish));
   const hasCov = f.sides.some((s) => s.coverageTrack);
-  const Y = rows(hasCov);
+  const hasIdeo = !!DATA.genome && f.sides.some((s) => DATA.genome.bands[s.contig]);
+  const Y = rows(hasCov, hasIdeo);
   const mL = 70, mR = 30, gap = 64;
   const inner = W - mL - mR;
   const frac = clamp(models[0].width / (models[0].width + models[1].width), 0.32, 0.68);
@@ -533,9 +541,16 @@ function renderStructure() {
     const inView = bx >= P[n].x0 - 0.5 && bx <= P[n].x1 + 0.5;
     const lx = clamp(bx, P[n].x0, P[n].x1);
     const lg = svg("g", { opacity: inView ? 1 : 0.45 }, host);
-    const anchor = n === 0 ? "end" : "start", dx = n === 0 ? -5 : 5;
-    text(lg, lx + dx, Y.bpLbl, `breakpoint${n + 1}`, { "text-anchor": anchor, "font-size": 11.5, fill: C.ink });
-    text(lg, lx + dx, Y.bpLbl + 14, `${side.displayContig}:${fmt(side.bp)}`, { "text-anchor": anchor, "font-size": 11.5, fill: C.muted, "font-family": "IBM Plex Mono, monospace" });
+    let anchor = n === 0 ? "end" : "start", dx = n === 0 ? -5 : 5;
+    const lbls = [
+      text(lg, lx + dx, Y.bpLbl, `breakpoint${n + 1}`, { "text-anchor": anchor, "font-size": 11.5, fill: C.ink }),
+      text(lg, lx + dx, Y.bpLbl + 14, `${side.displayContig}:${fmt(side.bp)}`, { "text-anchor": anchor, "font-size": 11.5, fill: C.muted, "font-family": "IBM Plex Mono, monospace" }),
+    ];
+    const lw = Math.max(...lbls.map((t) => t.getComputedTextLength()));
+    if (n === 1 && lx + dx + lw > W - 2 || n === 0 && lx + dx - lw < 2) { // would be cut off at the edge of the plot => put it on the other side of the breakpoint
+      anchor = anchor === "end" ? "start" : "end"; dx = -dx;
+      lbls.forEach((t) => { t.setAttribute("x", lx + dx); t.setAttribute("text-anchor", anchor); });
+    }
     // trajectories
     const outer = side.direction === "downstream" ? m.lo : m.hi;
     const ox = clamp(X[n](outer), P[n].x0, P[n].x1);
@@ -832,7 +847,7 @@ function renderDomains() {
   const parts = f.sides.map((s, n) => ({ side: s, n, tx: currentTx(f, n), p: currentTx(f, n).protein }));
   const okParts = parts.filter((x) => x.p && x.p.status === "ok");
   const frame = { "in-frame": ["in", "in-frame fusion"], "out-of-frame": ["out", "out-of-frame fusion"], "stop-codon": ["out", "stop codon before fusion junction"] }[f.readingFrame];
-  $("#frame").innerHTML = frame ? `<b class="${frame[0]}">${frame[1]}</b>` : "reading frame unclear";
+  $("#frame").innerHTML = (frame ? `<b class="${frame[0]}">${frame[1]}</b>` : "reading frame unclear") + (isArribaPair(f) ? "" : " (Arriba's transcripts)");
 
   const W = Math.max(560, host.parentElement.clientWidth);
   const H = 140;
@@ -1000,7 +1015,7 @@ function renderSummary() {
   if (a.strandGene !== a.strandFusion || b.strandGene !== b.strandFusion) pills.push(`<span class="pill flag">antisense partner</span>`);
   $("#summary").innerHTML = `
     <span class="eyebrow">Fusion ${f.index + 1} of ${DATA.fusions.length}</span>
-    <h1><span class="g1">${esc(a.gene)}</span><span class="sep">::</span><span class="g2">${esc(b.gene)}</span></h1>
+    <h1><span class="g1">${esc(a.gene)}</span>${exonTag(f, 0)}<span class="sep">::</span><span class="g2">${esc(b.gene)}</span>${exonTag(f, 1)}</h1>
     <div class="loci num">
       <span>5′ <b>${esc(a.displayContig)}:${fmt(a.bp)}</b> · ${esc(bandOf(a))} · strand ${esc(a.strandGene)}/${esc(a.strandFusion)}</span>
       <span>3′ <b>${esc(b.displayContig)}:${fmt(b.bp)}</b> · ${esc(bandOf(b))} · strand ${esc(b.strandGene)}/${esc(b.strandFusion)}</span>
@@ -1110,18 +1125,90 @@ function renderIndex() {
   ul.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectFusion(+b.dataset.fi)));
 }
 
+/* where the breakpoint lies in a transcript: exon or intron number (in transcript order) */
+function bpLocation(side, t) {
+  if (!t || t.intergenic) return null;
+  const bp = side.bp, ex = t.exons; // sorted by start; [start, end, number], 1-based
+  for (const [s, e, num] of ex)
+    if (bp >= s - 2 && bp <= e + 2) return { kind: "exon", n: num, total: ex.length };
+  for (let i = 0; i + 1 < ex.length; i++)
+    if (bp > ex[i][1] && bp < ex[i + 1][0]) return { kind: "intron", n: Math.min(ex[i][2], ex[i + 1][2]), total: ex.length };
+  return { kind: "outside", total: ex.length };
+}
+function locationText(loc, short) {
+  if (!loc) return "";
+  if (loc.kind === "outside") return "outside transcript";
+  return `${short ? (loc.kind === "exon" ? "ex" : "in") : loc.kind + " "}${loc.n}`;
+}
+function exonTag(f, n) {
+  const loc = bpLocation(f.sides[n], currentTx(f, n));
+  return loc && loc.kind !== "outside" ? `<span class="exn">${esc(locationText(loc, false))}</span>` : "";
+}
+const isMane = (t) => t.tags.includes("MANE_Select");
+const isManeClinical = (t) => t.tags.includes("MANE_Plus_Clinical");
+const defaultTx = (side) => side.transcripts.find((t) => t.id === side.selected) || side.transcripts[0];
+const isArribaPair = (f) => f.sides.every((side, n) => currentTx(f, n).id === defaultTx(side).id);
+function txRoles(side, t) {
+  const roles = [];
+  if (t.provided) roles.push("Arriba");
+  else if (t.id === side.selected && !t.intergenic) roles.push("default");
+  if (isMane(t)) roles.push("MANE Select");
+  if (isManeClinical(t)) roles.push("MANE Plus Clinical");
+  return roles;
+}
+function txOption(side, t) {
+  const loc = locationText(bpLocation(side, t), false);
+  const parts = [t.name, loc, ...txRoles(side, t)];
+  if (t.refseq) parts.push(t.refseq.join(", "));
+  if (t.type && t.type !== "protein_coding" && !t.intergenic) parts.push(t.type.replace(/_/g, " "));
+  return `<option value="${esc(t.id)}">${esc(parts.filter(Boolean).join(" · "))}</option>`;
+}
+// suggested transcripts: Arriba's (the default, as in fusions.tsv), then MANE Select, then MANE Plus Clinical
+function suggestedTx(side) {
+  const out = [defaultTx(side)];
+  side.transcripts.filter(isMane).concat(side.transcripts.filter(isManeClinical)).forEach((t) => { if (!out.includes(t)) out.push(t); });
+  return out;
+}
 function fillTranscriptPickers() {
   const f = fusion();
   f.sides.forEach((side, n) => {
     const sel = $(`#tx-${n}`);
     $(`#tx-${n}-label`).textContent = `${n === 0 ? "5′" : "3′"} transcript · ${side.gene}`;
-    sel.innerHTML = side.transcripts.map((t) => {
-      const notes = [t.provided ? "reported by Arriba" : "", t.spliceMatch ? "exon boundary at breakpoint" : "", t.type].filter(Boolean).join(", ");
-      return `<option value="${esc(t.id)}">${esc(t.id)} · ${esc(t.name)} (${esc(notes)})</option>`;
-    }).join("");
-    sel.value = currentTx(f, n).id;
+    const cur = currentTx(f, n);
+    const sug = suggestedTx(side);
+    const all = state.allTx[key(n)] || !sug.includes(cur);
+    let html = sug.map((t) => txOption(side, t)).join("");
+    if (all) {
+      const rest = side.transcripts.filter((t) => !sug.includes(t));
+      const fit = rest.filter((t) => t.spliceMatch), other = rest.filter((t) => !t.spliceMatch);
+      html = `<optgroup label="Suggested">${html}</optgroup>`;
+      if (fit.length) html += `<optgroup label="Exon boundary at breakpoint">${fit.map((t) => txOption(side, t)).join("")}</optgroup>`;
+      if (other.length) html += `<optgroup label="Other transcripts">${other.map((t) => txOption(side, t)).join("")}</optgroup>`;
+    } else if (side.transcripts.length > sug.length) {
+      html += `<option value="__all__">Show all ${side.transcripts.length} transcripts…</option>`;
+    }
+    sel.innerHTML = html;
+    sel.value = cur.id;
     sel.disabled = side.transcripts.length < 2;
+    const loc = bpLocation(side, cur);
+    $(`#tx-${n}-detail`).textContent = cur.intergenic ? "intergenic breakpoint" :
+      [cur.id, cur.refseq && cur.refseq.join(", "), cur.type, loc && loc.kind !== "outside" ? `${locationText(loc, false)} of ${loc.total} exons` : locationText(loc, false)].filter(Boolean).join(" · ");
   });
+  // one-click switch between Arriba's pair and the MANE Select pair
+  const maneIds = f.sides.map((side, n) => (side.transcripts.find(isMane) || currentTx(f, n)).id);
+  const differs = f.sides.some((side, n) => maneIds[n] !== defaultTx(side).id);
+  const onArriba = isArribaPair(f);
+  const btn = $("#tx-mane");
+  btn.hidden = !differs;
+  btn.textContent = onArriba ? "Show MANE Select" : "Show Arriba's transcripts";
+  const note = $("#tx-note");
+  note.hidden = onArriba;
+  if (!onArriba)
+    note.textContent = `Reading frame, peptide sequence and retained protein domains in fusions.tsv were computed on Arriba's transcripts: ${f.sides.map((side) => defaultTx(side).name).join(" and ")}.`;
+}
+function setTranscript(n, id) {
+  state.tx[key(n)] = id;
+  state.view[key(n)] = null;
 }
 
 function selectFusion(i) {
@@ -1209,17 +1296,41 @@ function zoomToBreakpoints(factor) {
 }
 
 function init() {
+  // follow the OS preference until the user picks a mode with the toggle
+  const osDark = matchMedia("(prefers-color-scheme: dark)");
+  let themeChosen = false;
+  osDark.addEventListener("change", () => { if (!themeChosen) setTheme(osDark.matches ? "dark" : "light"); });
+  $("#theme-toggle").addEventListener("click", () => { themeChosen = true; setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); });
+  setTheme(osDark.matches ? "dark" : "light");
   if (!DATA || !DATA.fusions || !DATA.fusions.length) {
-    document.querySelector(".main").innerHTML = `<p>No fusions in the input file.</p>`;
+    if (DATA && DATA.meta) {
+      $("#sample-name").textContent = DATA.meta.sampleName;
+      $("#sample-src").textContent = [DATA.meta.annotation, DATA.meta.proteinDomains].filter(Boolean).join(" · ");
+    }
+    $("#fusion-search").hidden = true;
+    document.querySelector(".main").innerHTML = `<section class="summary"><span class="eyebrow">No fusions</span><h1>No fusions passed Arriba's filters</h1></section><p class="hint">This sample's fusions.tsv has no entries. Candidates that were filtered out are listed in the discarded fusions file, if Arriba wrote one (-O).</p>`;
     return;
   }
   $("#fusion-search").addEventListener("input", (e) => { state.search = e.target.value; renderIndex(); });
+  const transcriptsChanged = () => { renderSummary(); fillTranscriptPickers(); renderStructure(); renderDomains(); };
   [0, 1].forEach((n) => $(`#tx-${n}`).addEventListener("change", (e) => {
-    state.tx[`${state.fi}:${n}`] = e.target.value;
-    state.view[key(n)] = null;
-    renderStructure();
-    renderDomains();
+    if (e.target.value === "__all__") {
+      state.allTx[key(n)] = true;
+      fillTranscriptPickers();
+      return;
+    }
+    setTranscript(n, e.target.value);
+    transcriptsChanged();
   }));
+  $("#tx-mane").addEventListener("click", () => {
+    const f = fusion();
+    const toMane = isArribaPair(f);
+    f.sides.forEach((side, n) => {
+      const mane = side.transcripts.find(isMane);
+      setTranscript(n, toMane && mane ? mane.id : defaultTx(side).id);
+    });
+    transcriptsChanged();
+  });
   $("#opt-squish").addEventListener("change", (e) => { state.squish = e.target.checked; state.view = {}; renderStructure(); });
   $("#opt-labels").addEventListener("change", (e) => { state.labels = e.target.checked; renderStructure(); });
   $("#opt-shade").addEventListener("change", (e) => { state.shade = e.target.checked; renderStructure(); renderDomains(); });
@@ -1234,12 +1345,6 @@ function init() {
   });
   bindStructureEvents();
   new ResizeObserver(() => schedule(() => { renderStructure(); renderDomains(); })).observe($("#structure-wrap"));
-  // follow the OS preference until the user picks a mode with the toggle
-  const osDark = matchMedia("(prefers-color-scheme: dark)");
-  let themeChosen = false;
-  osDark.addEventListener("change", () => { if (!themeChosen) setTheme(osDark.matches ? "dark" : "light"); });
-  $("#theme-toggle").addEventListener("click", () => { themeChosen = true; setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); });
-  setTheme(osDark.matches ? "dark" : "light");
   new MutationObserver(() => renderAll()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   renderAll();
 }

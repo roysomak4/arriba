@@ -34,6 +34,7 @@ struct options_t {
 	string discarded_output_file;
 	string viewer_file; // -w: HTML report for the fusion viewer
 	string viewer_json_file; // -W: regenerate the HTML report from this JSON file
+	string refseq_file; // -r: RefSeq IDs of Ensembl transcripts for the fusion viewer
 	string assembly_file;
 	string blacklist_file;
 	string interesting_contigs;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -413,6 +414,44 @@ void write_coverage_track(ostream& out, const coverage_t& coverage, const contig
 viewer_json_t::viewer_json_t(const coverage_t& c, const exon_annotation_index_t& e, const protein_domain_annotation_index_t& p, const vector<string>& o):
 	coverage(c), exon_annotation_index(e), protein_domain_annotation_index(p), original_contig_names(o), fusion_count(0) {}
 
+// a RefSeq accession, such as NM_001234.5 or NR_012345.1
+bool is_refseq_id(const string& id) {
+	if (id.size() < 4 || !isupper(id[0]) || !isupper(id[1]) || id[2] != '_')
+		return false;
+	bool dot = false;
+	for (size_t i = 3; i < id.size(); ++i) {
+		if (id[i] == '.' && !dot && i > 3 && i + 1 < id.size())
+			dot = true;
+		else if (!isdigit(id[i]))
+			return false;
+	}
+	return true;
+}
+
+unsigned int viewer_json_t::load_refseq_ids(const string& file_path) {
+	refseq_file = file_path;
+	autodecompress_file_t file(file_path);
+	string line;
+	unsigned int malformed = 0;
+	while (file.getline(line)) {
+		if (line.empty() || line[0] == '#')
+			continue;
+		tsv_stream_t tsv(line);
+		string ensembl_id, refseq_id;
+		tsv >> ensembl_id >> refseq_id;
+		if (tsv.fail() || ensembl_id.empty() || !is_refseq_id(refseq_id)) {
+			malformed++;
+			continue;
+		}
+		vector<string>& ids = refseq_ids[ensembl_id];
+		if (find(ids.begin(), ids.end(), refseq_id) == ids.end())
+			ids.push_back(refseq_id);
+	}
+	if (malformed > 0)
+		cerr << "WARNING: ignored " << malformed << " malformed lines in RefSeq file: " << file_path << endl;
+	return refseq_ids.size();
+}
+
 void viewer_json_t::add_fusion(const viewer_row_t& row) {
 
 	ostream& out = fusions_json;
@@ -538,6 +577,16 @@ void viewer_json_t::add_fusion(const viewer_row_t& row) {
 			out << "]";
 			write_json_key(out, "provided", first_transcript); out << (!get<0>(o->first) ? "true" : "false");
 			write_json_key(out, "spliceMatch", first_transcript); out << (!get<1>(o->first) ? "true" : "false");
+			auto refseq = refseq_ids.find(t->name);
+			if (refseq != refseq_ids.end()) {
+				write_json_key(out, "refseq", first_transcript);
+				out << "[";
+				for (auto id = refseq->second.begin(); id != refseq->second.end(); ++id) {
+					out << ((id != refseq->second.begin()) ? "," : "");
+					write_json_string(out, *id);
+				}
+				out << "]";
+			}
 			write_json_key(out, "exons", first_transcript);
 			out << "[";
 			for (size_t i = 0; i < exons.size(); ++i) {
@@ -685,6 +734,7 @@ void viewer_json_t::write(const string& output_file, const string& cytobands_fil
 		write_json_key(out, "annotation", first_meta); write_json_string_or_null(out, base_name(annotation_file));
 		write_json_key(out, "proteinDomains", first_meta); write_json_string_or_null(out, base_name(protein_domains_file));
 		write_json_key(out, "cytobands", first_meta); write_json_string_or_null(out, base_name(cytobands_file));
+		write_json_key(out, "refseq", first_meta); write_json_string_or_null(out, base_name(refseq_file));
 		write_json_key(out, "alignments", first_meta); write_json_string_or_null(out, base_name(alignments_file));
 		write_json_key(out, "arribaVersion", first_meta); write_json_string(out, ARRIBA_VERSION);
 		write_json_key(out, "generated", first_meta); write_json_string(out, generated);

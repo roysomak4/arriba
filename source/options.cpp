@@ -126,7 +126,7 @@ void print_usage() {
 	     << "Usage: arriba [-c Chimeric.out.sam] -x Aligned.out.bam \\" << endl
 	     << "              -g annotation.gtf -a assembly.fa [-b blacklists.tsv] [-k known_fusions.tsv] \\" << endl
 	     << "              [-t tags.tsv] [-p protein_domains.gff3] [-d structural_variants_from_WGS.tsv] \\" << endl
-	     << "              -o fusions.tsv [-O fusions.discarded.tsv] [-w report.html] \\" << endl
+	     << "              -o fusions.tsv [-O fusions.discarded.tsv] [-w report.html [-r refseq.tsv]] \\" << endl
 	     << "              [OPTIONS]" << endl
 	     << "       arriba -W report.json -w report.html" << endl
 	     << endl
@@ -161,6 +161,11 @@ void print_usage() {
 	                  "files passed via -p, -b or -k.")
 	     << wrap_help("-W FILE", "Regenerate the HTML report given by -w from a JSON file written "
 	                  "by a previous run with -w. No other options are needed.")
+	     << wrap_help("-r FILE", "Tab-separated file with the RefSeq IDs of Ensembl transcripts, "
+	                  "such as gencode.v44.metadata.RefSeq.gz of the matching GENCODE release. "
+	                  "The first column contains the Ensembl transcript ID, the second column "
+	                  "the RefSeq transcript ID. The report given by -w shows the RefSeq IDs "
+	                  "next to the transcripts. The file may be gzip-compressed.")
 	     << wrap_help("-t FILE", "Tab-separated file containing fusions to annotate with tags "
 	                  "in the 'tags' column. The first two columns specify the genes; the third "
 	                  "column specifies the tag. The file may be gzip-compressed.")
@@ -288,7 +293,7 @@ options_t parse_arguments(int argc, char **argv) {
 	int c;
 	string junction_suffix(".junction");
 	unordered_map<char,unsigned int> duplicate_arguments;
-	const string valid_arguments = "c:x:d:g:G:o:O:w:W:t:p:a:b:k:s:i:v:f:E:S:m:L:H:D:R:A:M:K:V:F:U:Q:e:T:C:l:z:Z:@:uXIh";
+	const string valid_arguments = "c:x:d:g:G:o:O:w:W:r:t:p:a:b:k:s:i:v:f:E:S:m:L:H:D:R:A:M:K:V:F:U:Q:e:T:C:l:z:Z:@:uXIh";
 	while ((c = getopt(argc, argv, valid_arguments.c_str())) != -1) {
 
 		// throw error if the same argument is specified more than once
@@ -339,6 +344,10 @@ options_t parse_arguments(int argc, char **argv) {
 			case 'W':
 				options.viewer_json_file = optarg;
 				crash(access(options.viewer_json_file.c_str(), R_OK), "file not found/readable: " + options.viewer_json_file);
+				break;
+			case 'r':
+				options.refseq_file = optarg;
+				crash(access(options.refseq_file.c_str(), R_OK), "file not found/readable: " + options.refseq_file);
 				break;
 			case 't':
 				options.tags_file = optarg;
@@ -501,6 +510,7 @@ options_t parse_arguments(int argc, char **argv) {
 	crash(options.output_file.empty(), "missing mandatory option -o");
 	crash(options.assembly_file.empty(), "missing mandatory option -a");
 	crash(options.filters["blacklist"] && options.blacklist_file.empty(), "filter 'blacklist' enabled, but missing option -b (use '-f blacklist' if you want to disable the blacklist)");
+	crash(!options.refseq_file.empty() && options.viewer_file.empty(), "option -r requires option -w");
 	crash(!options.viewer_file.empty() && (options.viewer_file == options.output_file || options.viewer_file == options.discarded_output_file), "option -w must not point to the same file as -o or -O");
 
 	return options;
