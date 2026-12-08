@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 #include "sam.h"
@@ -482,6 +483,10 @@ bool sort_fusions_by_support(const fusion_t* x, const fusion_t* y) {
 	else
 		return x->breakpoint2 < y->breakpoint2;
 }
+bool sort_fusions_by_coordinates(const fusion_t* x, const fusion_t* y) {
+	return make_tuple(x->gene1->id, x->gene2->id, x->contig1, x->contig2, x->breakpoint1, x->breakpoint2, x->direction1, x->direction2) <
+	       make_tuple(y->gene1->id, y->gene2->id, y->contig1, y->contig2, y->breakpoint1, y->breakpoint2, y->direction1, y->direction2);
+}
 // make helper struct which groups events between the same pair of genes together,
 // such that events with only few supporting reads are listed near the best event (the one with the most supporting reads)
 struct sort_fusions_by_rank_of_best_t {
@@ -495,6 +500,10 @@ struct sort_fusions_by_rank_of_best_t {
 			return sort_fusions_by_support(x, y);
 	}
 };
+
+bool sort_genes_by_id(const gene_t x, const gene_t y) {
+	return x->id < y->id;
+}
 
 string gene_to_name(const gene_t gene, const contig_t contig, const position_t breakpoint, gene_annotation_index_t& gene_annotation_index) {
 	// if the gene is not a dummy gene (intergenic region), simply return the name of the gene
@@ -514,7 +523,10 @@ string gene_to_name(const gene_t gene, const contig_t contig, const position_t b
 
 		// append upstream flanking genes with distances to gene name
 		if (index_hit1 != gene_annotation_index[contig].rend()) {
-			for (gene_set_t::iterator gene = index_hit1->second.begin(); gene != index_hit1->second.end(); gene = upper_bound(index_hit1->second.begin(), index_hit1->second.end(), *gene)) {
+			// list the genes by ID rather than by memory address to make the output independent of memory layout
+			gene_set_t flanking_genes = index_hit1->second;
+			sort(flanking_genes.begin(), flanking_genes.end(), sort_genes_by_id);
+			for (gene_set_t::iterator gene = flanking_genes.begin(); gene != flanking_genes.end(); gene = upper_bound(flanking_genes.begin(), flanking_genes.end(), *gene, sort_genes_by_id)) {
 				if (!(**gene).is_dummy) {
 					if (!result.empty())
 						result += ",";
@@ -529,7 +541,10 @@ string gene_to_name(const gene_t gene, const contig_t contig, const position_t b
 
 		// append downstream flanking genes with distances to gene name
 		if (index_hit2 != gene_annotation_index[contig].end()) {
-			for (gene_set_t::iterator gene = index_hit2->second.begin(); gene != index_hit2->second.end(); gene = upper_bound(index_hit2->second.begin(), index_hit2->second.end(), *gene)) {
+			// list the genes by ID rather than by memory address to make the output independent of memory layout
+			gene_set_t flanking_genes = index_hit2->second;
+			sort(flanking_genes.begin(), flanking_genes.end(), sort_genes_by_id);
+			for (gene_set_t::iterator gene = flanking_genes.begin(); gene != flanking_genes.end(); gene = upper_bound(flanking_genes.begin(), flanking_genes.end(), *gene, sort_genes_by_id)) {
 				if (!(**gene).is_dummy) {
 					if (!result.empty())
 						result += ",";
@@ -1051,8 +1066,13 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 		if (write_discarded_fusions != (fusion->second.filter == FILTER_none)) // either write filtered or unfiltered fusions
 			sorted_fusions.push_back(&(fusion->second));
 
-	// don't sort the discarded fusions
-	if (!write_discarded_fusions) {
+	if (write_discarded_fusions) {
+
+		// the discarded fusions are not ranked, but they are sorted by genes and breakpoints anyway,
+		// such that the order does not depend on the iteration order of the hash map
+		sort(sorted_fusions.begin(), sorted_fusions.end(), sort_fusions_by_coordinates);
+
+	} else {
 
 		// sometimes we report multiple breakpoints for the same pair of genes
 		// in such cases, we want to make sure that all breakpoints of the same pair of genes
