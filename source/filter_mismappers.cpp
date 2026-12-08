@@ -1,12 +1,14 @@
 #include <cmath>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 #include "common.hpp"
 #include "annotation.hpp"
 #include "assembly.hpp"
 #include "filter_mismappers.hpp"
+#include "parallel.hpp"
 
 using namespace std;
 
@@ -269,56 +271,73 @@ bool extend_split_read(const alignment_t& split_read, const assembly_t& assembly
 	return matching_bases >= floor(clipped_sequence.size() * min_align_fraction);
 }
 
-unsigned int filter_mismappers(fusions_t& fusions, const kmer_indices_t& kmer_indices, const char kmer_length, const assembly_t& assembly, const exon_annotation_index_t& exon_annotation_index, const float max_mismapper_fraction, const int max_mate_gap) {
+unsigned int filter_mismappers(fusions_t& fusions, const kmer_indices_t& kmer_indices, const char kmer_length, const assembly_t& assembly, const exon_annotation_index_t& exon_annotation_index, const float max_mismapper_fraction, const int max_mate_gap, const unsigned int threads) {
 
 	const float min_align_fraction = 0.8; // allow ~1 mismatch for every 10 matches
 	const float min_extended_align_fraction = 0.7; // be more lenient when simply extending an alignment
 
-	splice_sites_by_gene_t splice_sites_by_gene;
-
-	// align discordnat mate / clipped segment in gene of origin
+	// collect the reads to re-align
+	// whether a read is a mis-mapper depends only on the read itself and on whether the breakpoints of the fusion are on the same contig
+	// => re-align every combination only once, even if the read supports multiple fusions
+	struct realignment_t { mates_t* mates; bool split_read; bool breakpoints_on_same_contig; };
+	vector<realignment_t> realignments;
+	set< tuple<mates_t*,bool,bool> > queued;
 	for (fusions_t::iterator fusion = fusions.begin(); fusion != fusions.end(); ++fusion) {
-
 		if (fusion->second.filter != FILTER_none)
 			continue;
-
-		// re-align split reads
-		vector<chimeric_alignments_t::iterator> all_split_reads;
-		all_split_reads.insert(all_split_reads.end(), fusion->second.split_read1_list.begin(), fusion->second.split_read1_list.end());
-		all_split_reads.insert(all_split_reads.end(), fusion->second.split_read2_list.begin(), fusion->second.split_read2_list.end());
-		for (auto chimeric_alignment = all_split_reads.begin(); chimeric_alignment != all_split_reads.end(); ++chimeric_alignment) {
-
-			if ((**chimeric_alignment).second.filter != FILTER_none)
-				continue; // read has already been filtered
-
-			// introduce aliases for cleaner code
-			alignment_t& split_read = (**chimeric_alignment).second[SPLIT_READ];
-			alignment_t& supplementary = (**chimeric_alignment).second[SUPPLEMENTARY];
-			alignment_t& mate1 = (**chimeric_alignment).second[MATE1];
-
-			if (split_read.strand == FORWARD) {
-				if (extend_split_read(split_read, assembly, min_extended_align_fraction) ||
-				    align_both_strands(split_read.sequence.substr(0, split_read.preclipping()), split_read.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, supplementary.start, supplementary.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, split_read.genes, kmer_length, min_align_fraction) || // clipped segment aligns to donor
-				    align_both_strands(mate1.sequence.substr(mate1.preclipping()), mate1.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, supplementary.genes, kmer_length, min_align_fraction)) { // non-spliced mate aligns to acceptor
-					(**chimeric_alignment).second.filter = FILTER_mismappers;
-				}
-			} else { // split_read.strand == REVERSE
-				if (extend_split_read(split_read, assembly, min_extended_align_fraction) ||
-				    align_both_strands(split_read.sequence.substr(split_read.sequence.length() - split_read.postclipping()), split_read.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, supplementary.start, supplementary.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, split_read.genes, kmer_length, min_align_fraction) || // clipped segment aligns to donor
-				    align_both_strands(mate1.sequence.substr(0, mate1.sequence.length() - mate1.postclipping()), mate1.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, supplementary.genes, kmer_length, min_align_fraction)) { // non-spliced mate aligns to acceptor
-					(**chimeric_alignment).second.filter = FILTER_mismappers;
+		const bool same_contig = fusion->second.contig1 == fusion->second.contig2;
+		for (int list = 0; list < 3; ++list) {
+			const vector<chimeric_alignments_t::iterator>& reads = (list == 0) ? fusion->second.split_read1_list : (list == 1) ? fusion->second.split_read2_list : fusion->second.discordant_mate_list;
+			for (auto chimeric_alignment = reads.begin(); chimeric_alignment != reads.end(); ++chimeric_alignment) {
+				mates_t* mates = &(**chimeric_alignment).second;
+				if (mates->filter != FILTER_none)
+					continue; // read has already been filtered
+				if (queued.insert(make_tuple(mates, list != 2, same_contig)).second) {
+					realignment_t realignment = { mates, list != 2, same_contig };
+					realignments.push_back(realignment);
 				}
 			}
 		}
+	}
 
-		// re-align discordant mates
-		for (auto chimeric_alignment = fusion->second.discordant_mate_list.begin(); chimeric_alignment != fusion->second.discordant_mate_list.end(); ++chimeric_alignment) {
-			if ((**chimeric_alignment).second.filter != FILTER_none)
-				continue; // read has already been filtered
+	// find the splice sites of all genes up front, so that the cache is not modified while re-aligning in parallel
+	splice_sites_by_gene_t splice_sites_by_gene;
+	for (auto realignment = realignments.begin(); realignment != realignments.end(); ++realignment) {
+		const mates_t& mates = *realignment->mates;
+		const gene_set_t* gene_sets[2] = { realignment->split_read ? &mates[SPLIT_READ].genes : &mates[MATE2].genes, realignment->split_read ? &mates[SUPPLEMENTARY].genes : &mates[MATE1].genes };
+		for (int i = 0; i < 2; ++i)
+			for (gene_set_t::const_iterator gene = gene_sets[i]->begin(); gene != gene_sets[i]->end(); ++gene)
+				if (splice_sites_by_gene.find(*gene) == splice_sites_by_gene.end())
+					get_downstream_splice_sites(*gene, exon_annotation_index, splice_sites_by_gene[*gene]);
+	}
+
+	// align discordant mate / clipped segment in gene of origin
+	vector<char> is_mismapper(realignments.size(), false);
+	parallel_for(realignments.size(), threads, [&](const size_t i) {
+		mates_t& mates = *realignments[i].mates;
+		const bool same_contig = realignments[i].breakpoints_on_same_contig;
+		if (realignments[i].split_read) { // re-align split reads
 
 			// introduce aliases for cleaner code
-			alignment_t& mate1 = (**chimeric_alignment).second[MATE1];
-			alignment_t& mate2 = (**chimeric_alignment).second[MATE2];
+			alignment_t& split_read = mates[SPLIT_READ];
+			alignment_t& supplementary = mates[SUPPLEMENTARY];
+			alignment_t& mate1 = mates[MATE1];
+
+			if (split_read.strand == FORWARD) {
+				is_mismapper[i] = extend_split_read(split_read, assembly, min_extended_align_fraction) ||
+				    align_both_strands(split_read.sequence.substr(0, split_read.preclipping()), split_read.sequence.size(), max_mate_gap, same_contig, supplementary.start, supplementary.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, split_read.genes, kmer_length, min_align_fraction) || // clipped segment aligns to donor
+				    align_both_strands(mate1.sequence.substr(mate1.preclipping()), mate1.sequence.size(), max_mate_gap, same_contig, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, supplementary.genes, kmer_length, min_align_fraction); // non-spliced mate aligns to acceptor
+			} else { // split_read.strand == REVERSE
+				is_mismapper[i] = extend_split_read(split_read, assembly, min_extended_align_fraction) ||
+				    align_both_strands(split_read.sequence.substr(split_read.sequence.length() - split_read.postclipping()), split_read.sequence.size(), max_mate_gap, same_contig, supplementary.start, supplementary.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, split_read.genes, kmer_length, min_align_fraction) || // clipped segment aligns to donor
+				    align_both_strands(mate1.sequence.substr(0, mate1.sequence.length() - mate1.postclipping()), mate1.sequence.size(), max_mate_gap, same_contig, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, supplementary.genes, kmer_length, min_align_fraction); // non-spliced mate aligns to acceptor
+			}
+
+		} else { // re-align discordant mates
+
+			// introduce aliases for cleaner code
+			alignment_t& mate1 = mates[MATE1];
+			alignment_t& mate2 = mates[MATE2];
 
 			// we don't need to find an alignment of the complete sequence;
 			// it is sufficient if we find one that is as long as the chimeric alignment
@@ -326,13 +345,15 @@ unsigned int filter_mismappers(fusions_t& fusions, const kmer_indices_t& kmer_in
 			float clipped_fraction1 = ((float) mate1.preclipping() + mate1.postclipping()) / mate1.sequence.size();
 			float clipped_fraction2 = ((float) mate2.preclipping() + mate2.postclipping()) / mate2.sequence.size();
 
-			if (align_both_strands(mate1.sequence, mate1.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, mate2.genes, kmer_length, min(min_align_fraction, min_align_fraction*(1-clipped_fraction1))) ||
-			    align_both_strands(mate2.sequence, mate2.sequence.size(), max_mate_gap, fusion->second.contig1 == fusion->second.contig2, mate2.start, mate2.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, mate1.genes, kmer_length, min(min_align_fraction, min_align_fraction*(1-clipped_fraction2)))) {
-				(**chimeric_alignment).second.filter = FILTER_mismappers;
-			}
+			is_mismapper[i] = align_both_strands(mate1.sequence, mate1.sequence.size(), max_mate_gap, same_contig, mate1.start, mate1.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, mate2.genes, kmer_length, min(min_align_fraction, min_align_fraction*(1-clipped_fraction1))) ||
+			    align_both_strands(mate2.sequence, mate2.sequence.size(), max_mate_gap, same_contig, mate2.start, mate2.end, kmer_indices, assembly, exon_annotation_index, splice_sites_by_gene, mate1.genes, kmer_length, min(min_align_fraction, min_align_fraction*(1-clipped_fraction2)));
 		}
+	});
 
-	}
+	// a read is a mis-mapper if it is one in the context of any of the fusions it supports
+	for (size_t i = 0; i < realignments.size(); ++i)
+		if (is_mismapper[i])
+			realignments[i].mates->filter = FILTER_mismappers;
 
 	// discard all fusions with more than XX% mismappers
 	unsigned int remaining = 0;

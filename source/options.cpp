@@ -272,8 +272,10 @@ void print_usage() {
 	     << wrap_help("-I", "If assembly of the fusion transcript sequence from the supporting "
 	                  "reads is incomplete (denoted as '...'), fill the gaps using the assembly "
 	                  "sequence wherever possible.")
-	     << wrap_help("-@", "Number of threads to use for BAM/CRAM file reading. Note that in most "
-	                  "situations 1 thread is optimal. Values >2 almost never show further speedup.")
+	     << wrap_help("-@", "Number of threads to use. Threads speed up the decompression of "
+	                  "BAM/CRAM files, the annotation of alignments, the filtering of multi-mapping "
+	                  "reads and mis-mappers, and the writing of the discarded fusions. The results "
+	                  "are identical for any number of threads.")
 	     << wrap_help("-h", "Print help and exit.")
 	     << "         Code repository: " << CODE_REPOSITORY << endl
 	     << "    Get help/report bugs: " << HELP_CONTACT << endl

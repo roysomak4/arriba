@@ -13,6 +13,7 @@
 #include "annotation.hpp"
 #include "assembly.hpp"
 #include "options.hpp"
+#include "parallel.hpp"
 #include "read_stats.hpp"
 #include "read_chimeric_alignments.hpp"
 #include "filter_duplicates.hpp"
@@ -74,6 +75,23 @@ string get_hhmmss_string(unsigned long long seconds) {
 	seconds %= 60;
 	oss << setw(2) <<  seconds;
 	return oss.str();
+}
+
+// print elapsed time, CPU time and peak memory
+void print_resource_usage(const time_t start_time) {
+	time_t end_time;
+	time(&end_time);
+	struct rusage usage;
+	getrusage(RUSAGE_SELF, &usage);
+	#ifdef __APPLE__
+		#define RU_MAXRSS_UNIT 1024.0*1024*1024
+	#else
+		#define RU_MAXRSS_UNIT 1024.0*1024
+	#endif
+	cout << get_time_string() << " Done "
+	     << "(elapsed time=" << get_hhmmss_string(difftime(end_time, start_time)) << ", "
+	     << "CPU time=" << get_hhmmss_string(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) << ", "
+	     << "peak memory=" << setprecision(3) << (usage.ru_maxrss/(RU_MAXRSS_UNIT)) << "gb)" << endl;
 }
 
 int main(int argc, char **argv) {
@@ -191,26 +209,33 @@ int main(int argc, char **argv) {
 		if (gene->exonic_length == 0)
 			gene->exonic_length = gene->end - gene->start; // use total gene length, if the gene has no exons
 
-	// first, try to annotate with exons
-	for (chimeric_alignments_t::iterator mates = chimeric_alignments.begin(); mates != chimeric_alignments.end(); ++mates)
-		annotate_alignments(mates->second, exon_annotation_index);
+	// each read is annotated independently using read-only indices => annotate in parallel
+	vector<mates_t*> all_mates;
+	all_mates.reserve(chimeric_alignments.size());
+	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment)
+		all_mates.push_back(&chimeric_alignment->second);
+	parallel_for(all_mates.size(), options.threads, [&](const size_t i) {
+		mates_t& mates = *all_mates[i];
 
-	// if the alignment does not map to an exon, try to map it to a gene
-	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment) {
-		for (mates_t::iterator mate = chimeric_alignment->second.begin(); mate != chimeric_alignment->second.end(); ++mate) {
+		// first, try to annotate with exons
+		annotate_alignments(mates, exon_annotation_index);
+
+		// if the alignment does not map to an exon, try to map it to a gene
+		for (mates_t::iterator mate = mates.begin(); mate != mates.end(); ++mate) {
 			if (mate->genes.empty())
 				get_annotation_by_coordinate(mate->contig, mate->start, mate->end, mate->genes, gene_annotation_index);
 		}
 		// try to resolve ambiguous mappings using mapping information from mate
-		if (chimeric_alignment->second.size() == 3) {
+		if (mates.size() == 3) {
 			gene_set_t combined;
-			combine_annotations(chimeric_alignment->second[SPLIT_READ].genes, chimeric_alignment->second[MATE1].genes, combined);
-			if (chimeric_alignment->second[MATE1].genes.empty() || combined.size() < chimeric_alignment->second[MATE1].genes.size())
-				chimeric_alignment->second[MATE1].genes = combined;
-			if (chimeric_alignment->second[SPLIT_READ].genes.empty() || combined.size() < chimeric_alignment->second[SPLIT_READ].genes.size())
-				chimeric_alignment->second[SPLIT_READ].genes = combined;
+			combine_annotations(mates[SPLIT_READ].genes, mates[MATE1].genes, combined);
+			if (mates[MATE1].genes.empty() || combined.size() < mates[MATE1].genes.size())
+				mates[MATE1].genes = combined;
+			if (mates[SPLIT_READ].genes.empty() || combined.size() < mates[SPLIT_READ].genes.size())
+				mates[SPLIT_READ].genes = combined;
 		}
-	}
+	});
+	vector<mates_t*>().swap(all_mates);
 
 	// if the alignment maps neither to an exon nor to a gene, make a dummy gene which subsumes all alignments with a distance of 10kb
 	gene_annotation_t unmapped_alignments;
@@ -433,7 +458,7 @@ int main(int argc, char **argv) {
 	// this step must come before the e-value calculation, or else multi-mapping reads are counted redundantly
 	if (options.filters.at("multimappers")) {
 		cout << get_time_string() << " Filtering multi-mapping fusions by alignment score and read support " << flush;
-		cout << "(remaining=" << filter_multimappers(chimeric_alignments, fusions, exon_annotation_index, assembly) << ")" << endl;
+		cout << "(remaining=" << filter_multimappers(chimeric_alignments, fusions, exon_annotation_index, assembly, options.threads) << ")" << endl;
 	}
 
 	// this step must come after the 'merge_adjacent' filter,
@@ -569,7 +594,7 @@ int main(int argc, char **argv) {
 	// this step must come near the end, because it is expensive in terms of memory and CPU consumption
 	if (options.filters.at("mismappers")) {
 		cout << get_time_string() << " Re-aligning chimeric reads to filter fusions with >=" << (options.max_mismapper_fraction*100) << "% mis-mappers " << flush;
-		cout << "(remaining=" << filter_mismappers(fusions, kmer_indices, kmer_length, assembly, exon_annotation_index, options.max_mismapper_fraction, max_mate_gap) << ")" << endl;
+		cout << "(remaining=" << filter_mismappers(fusions, kmer_indices, kmer_length, assembly, exon_annotation_index, options.max_mismapper_fraction, max_mate_gap, options.threads) << ")" << endl;
 	}
 
 	// this step must come after all heuristic filters, to undo them
@@ -634,26 +659,12 @@ int main(int argc, char **argv) {
 
 	if (options.discarded_output_file != "") {
 		cout << get_time_string() << " Writing discarded fusions to file '" << options.discarded_output_file << "'" << endl;
-		write_fusions_to_file(fusions, options.discarded_output_file, coverage, assembly, gene_annotation_index, exon_annotation_index, original_contig_names, tags, protein_domain_annotation_index, max_mate_gap, options.max_itd_length, options.print_extra_info_for_discarded_fusions, options.fill_sequence_gaps, true);
+		write_fusions_to_file(fusions, options.discarded_output_file, coverage, assembly, gene_annotation_index, exon_annotation_index, original_contig_names, tags, protein_domain_annotation_index, max_mate_gap, options.max_itd_length, options.print_extra_info_for_discarded_fusions, options.fill_sequence_gaps, true, NULL, options.threads);
 	}
 
-	cout << get_time_string() << " Freeing resources" << endl;
+	// exit without destroying the data structures: freeing millions of small objects one by one takes many seconds,
+	// whereas the operating system reclaims all memory at once (all output files have been closed at this point)
+	print_resource_usage(start_time);
+	exit(0);
 	} // end of runtime measurement
-
-	// print resource usage stats end exit
-	time_t end_time;
-	time(&end_time);
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
-	#ifdef __APPLE__
-		#define RU_MAXRSS_UNIT 1024.0*1024*1024
-	#else
-		#define RU_MAXRSS_UNIT 1024.0*1024
-	#endif
-	cout << get_time_string() << " Done "
-	     << "(elapsed time=" << get_hhmmss_string(difftime(end_time, start_time)) << ", "
-	     << "CPU time=" << get_hhmmss_string(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) << ", "
-	     << "peak memory=" << setprecision(3) << (usage.ru_maxrss/(RU_MAXRSS_UNIT)) << "gb)" << endl;
-
-	return 0;
 }

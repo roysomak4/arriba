@@ -16,6 +16,7 @@
 #include "annotate_protein_domains.hpp"
 #include "assembly.hpp"
 #include "output_fusions.hpp"
+#include "parallel.hpp"
 #include "read_stats.hpp"
 
 using namespace std;
@@ -1040,7 +1041,7 @@ void fill_gaps_in_fusion_transcript_sequence(string& transcript_sequence, vector
 	}
 }
 
-void write_fusions_to_file(fusions_t& fusions, const string& output_file, const coverage_t& coverage, const assembly_t& assembly, gene_annotation_index_t& gene_annotation_index, exon_annotation_index_t& exon_annotation_index, vector<string> original_contig_names, const tags_t& tags, const protein_domain_annotation_index_t& protein_domain_annotation_index, const int max_mate_gap, const unsigned int max_itd_length, const bool print_extra_info, const bool fill_sequence_gaps, const bool write_discarded_fusions, viewer_json_t* viewer) {
+void write_fusions_to_file(fusions_t& fusions, const string& output_file, const coverage_t& coverage, const assembly_t& assembly, gene_annotation_index_t& gene_annotation_index, exon_annotation_index_t& exon_annotation_index, vector<string> original_contig_names, const tags_t& tags, const protein_domain_annotation_index_t& protein_domain_annotation_index, const int max_mate_gap, const unsigned int max_itd_length, const bool print_extra_info, const bool fill_sequence_gaps, const bool write_discarded_fusions, viewer_json_t* viewer, const unsigned int threads) {
 
 	// make a vector of pointers to all fusions
 	// the vector will hold the fusions in sorted order
@@ -1074,10 +1075,21 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 	}
 
 	// write sorted list to file
-	ofstream out(output_file);
-	crash(!out.is_open(), "failed to open output file");
-	out << "#gene1\tgene2\tstrand1(gene/fusion)\tstrand2(gene/fusion)\tbreakpoint1\tbreakpoint2\tsite1\tsite2\ttype\tsplit_reads1\tsplit_reads2\tdiscordant_mates\tcoverage1\tcoverage2\tconfidence\treading_frame\ttags\tretained_protein_domains\tclosest_genomic_breakpoint1\tclosest_genomic_breakpoint2\tgene_id1\tgene_id2\ttranscript_id1\ttranscript_id2\tdirection1\tdirection2\tfilters\tfusion_transcript\tpeptide_sequence\tread_identifiers" << endl;
-	for (auto fusion = sorted_fusions.begin(); fusion != sorted_fusions.end(); ++fusion) {
+	ofstream out_file(output_file);
+	crash(!out_file.is_open(), "failed to open output file");
+	out_file << "#gene1\tgene2\tstrand1(gene/fusion)\tstrand2(gene/fusion)\tbreakpoint1\tbreakpoint2\tsite1\tsite2\ttype\tsplit_reads1\tsplit_reads2\tdiscordant_mates\tcoverage1\tcoverage2\tconfidence\treading_frame\ttags\tretained_protein_domains\tclosest_genomic_breakpoint1\tclosest_genomic_breakpoint2\tgene_id1\tgene_id2\ttranscript_id1\ttranscript_id2\tdirection1\tdirection2\tfilters\tfusion_transcript\tpeptide_sequence\tread_identifiers" << endl;
+
+	// the rows are independent of each other => compute them in parallel, in batches to limit memory usage, and write them in order
+	// this is only done when no peptide sequences are predicted (which may print warnings) and no data is collected for the fusion viewer
+	const unsigned int row_threads = (viewer == NULL && !print_extra_info) ? threads : 1;
+	const size_t batch_size = 10000;
+	vector<string> rows;
+	for (size_t batch_start = 0; batch_start < sorted_fusions.size(); batch_start += batch_size) {
+		const size_t batch_end = min(sorted_fusions.size(), batch_start + batch_size);
+		rows.assign(batch_end - batch_start, string());
+		parallel_for(batch_end - batch_start, row_threads, [&](const size_t row) {
+		auto fusion = sorted_fusions.begin() + batch_start + row;
+		ostringstream out;
 
 		// describe site of breakpoint
 		string site_5 = get_fusion_site((**fusion).gene1, (**fusion).spliced1, (**fusion).exonic1, (**fusion).contig1, (**fusion).breakpoint1, exon_annotation_index);
@@ -1282,8 +1294,12 @@ void write_fusions_to_file(fusions_t& fusions, const string& output_file, const 
 		}
 
 		out << endl;
+		rows[row] = out.str();
+		});
+		for (auto row = rows.begin(); row != rows.end(); ++row)
+			out_file << *row;
 	}
-	out.close();
-	crash(out.bad(), "failed to write to file");
+	out_file.close();
+	crash(out_file.bad(), "failed to write to file");
 }
 
