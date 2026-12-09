@@ -29,7 +29,13 @@ bool estimate_fragment_length(const chimeric_alignments_t& chimeric_alignments, 
 			alignment_t const* reverse_mate = &(chimeric_alignment->second[SPLIT_READ]);
 			if (forward_mate->strand == REVERSE)
 				swap(forward_mate, reverse_mate);
-			int distance = get_spliced_distance(forward_mate->contig, forward_mate->end, reverse_mate->start, *forward_mate->genes.begin(), exon_annotation_index);
+			// if multiple genes overlap, pick the one with the lowest ID rather than the first in the set,
+			// because gene sets are sorted by memory address, which would make the result depend on the memory allocator
+			gene_t gene = *forward_mate->genes.begin();
+			for (gene_set_t::const_iterator other_gene = forward_mate->genes.begin(); other_gene != forward_mate->genes.end(); ++other_gene)
+				if ((**other_gene).id < gene->id)
+					gene = *other_gene;
+			int distance = get_spliced_distance(forward_mate->contig, forward_mate->end, reverse_mate->start, gene, exon_annotation_index);
 			if (forward_mate->end > reverse_mate->start)
 				distance *= -1;
 			if (distance < (int) -forward_mate->sequence.length())

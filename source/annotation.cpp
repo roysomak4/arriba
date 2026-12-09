@@ -620,18 +620,21 @@ int get_spliced_distance(const contig_t contig, position_t position1, position_t
 			position_t furthest_skipping_exon_start = -1;
 			position_t furthest_skipping_exon_end = -1;
 			position_t furthest_skipping_exon_skip = -1;
+			unsigned int furthest_skipping_transcript_id = 0;
 			for (auto exon = exons->second.begin(); exon != exons->second.end(); ++exon) {
 				if ((**exon).gene == gene) {
 					if ((**exon).next_exon != NULL && (**exon).next_exon->start <= position2) {
 						position_t exon_start = max(position1, (**exon).start);
 						position_t exon_end = min(position2, (**exon).end);
 						position_t exon_skip = (**exon).next_exon->start - exon_start + 1;
-						if (furthest_skipping_exon_start == -1 ||
-						    1.0 * (exon_end - exon_start) / exon_skip <
-						    1.0 * (furthest_skipping_exon_end - furthest_skipping_exon_start) / furthest_skipping_exon_skip) {
+						double ratio = 1.0 * (exon_end - exon_start) / exon_skip;
+						double furthest_skipping_ratio = 1.0 * (furthest_skipping_exon_end - furthest_skipping_exon_start) / furthest_skipping_exon_skip;
+						if (furthest_skipping_exon_start == -1 || ratio < furthest_skipping_ratio ||
+						    ratio == furthest_skipping_ratio && (**exon).transcript->id < furthest_skipping_transcript_id) { // break ties by transcript ID rather than by the order in the exon set, which depends on memory addresses
 							furthest_skipping_exon_start = exon_start;
 							furthest_skipping_exon_end = exon_end;
 							furthest_skipping_exon_skip = exon_skip;
+							furthest_skipping_transcript_id = (**exon).transcript->id;
 						}
 					}
 				}
