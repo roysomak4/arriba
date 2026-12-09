@@ -5,11 +5,13 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <list>
 #include <map>
 #include <set>
 #include <string>
 #include <sstream>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -183,8 +185,71 @@ typedef annotation_t<exon_annotation_record_t> exon_annotation_t;
 typedef contig_annotation_index_t<exon_t> exon_contig_annotation_index_t;
 typedef annotation_index_t<exon_t> exon_annotation_index_t;
 
-class cigar_t: public vector<uint32_t> {
+// CIGAR string with room for a few operations inside the object itself:
+// most alignments have no more than 5 operations, so storing them inline saves a heap allocation for each of the millions of alignments
+// longer CIGAR strings are stored on the heap; the pointer is kept in the inline storage, so that the object stays as small as a vector
+// (the storage comes first and is aligned like a pointer, so that leak checkers recognize the pointer)
+class alignas(uint32_t*) cigar_t {
+	private:
+		static const unsigned int inline_capacity = 5;
+		uint32_t storage[inline_capacity];
+		uint16_t count;
+		uint16_t capacity;
+		uint32_t* heap() const { uint32_t* pointer; memcpy(&pointer, storage, sizeof(pointer)); return pointer; };
+		void set_heap(uint32_t* pointer) { memcpy(storage, &pointer, sizeof(pointer)); };
+		uint32_t* data() { return (capacity > inline_capacity) ? heap() : storage; };
+		const uint32_t* data() const { return (capacity > inline_capacity) ? heap() : storage; };
+		void reserve(const unsigned int new_capacity) {
+			if (new_capacity <= capacity)
+				return;
+			if (new_capacity > USHRT_MAX)
+				throw length_error("cigar_t::reserve");
+			uint32_t* new_data = new uint32_t[new_capacity];
+			copy(data(), data() + count, new_data);
+			if (capacity > inline_capacity)
+				delete[] heap();
+			set_heap(new_data);
+			capacity = new_capacity;
+		};
 	public:
+		cigar_t(): count(0), capacity(inline_capacity) {};
+		cigar_t(const cigar_t& other): count(0), capacity(inline_capacity) { *this = other; };
+		cigar_t(cigar_t&& other): count(other.count), capacity(other.capacity) { memcpy(storage, other.storage, sizeof(storage)); other.count = 0; other.capacity = inline_capacity; };
+		~cigar_t() { if (capacity > inline_capacity) delete[] heap(); };
+		cigar_t& operator=(const cigar_t& other) {
+			if (this != &other) {
+				count = 0;
+				reserve(other.count);
+				copy(other.data(), other.data() + other.count, data());
+				count = other.count;
+			}
+			return *this;
+		};
+		cigar_t& operator=(cigar_t&& other) {
+			if (this != &other) {
+				if (capacity > inline_capacity)
+					delete[] heap();
+				count = other.count; capacity = other.capacity;
+				memcpy(storage, other.storage, sizeof(storage));
+				other.count = 0; other.capacity = inline_capacity;
+			}
+			return *this;
+		};
+		unsigned int size() const { return count; };
+		void resize(const unsigned int new_size) {
+			reserve(new_size);
+			if (new_size > count)
+				fill(data() + count, data() + new_size, 0);
+			count = new_size;
+		};
+		void push_back(const uint32_t value) {
+			if (count == capacity)
+				reserve(2 * capacity);
+			data()[count++] = value;
+		};
+		uint32_t& operator[](const unsigned int index) { return data()[index]; };
+		const uint32_t& operator[](const unsigned int index) const { return data()[index]; };
+		const uint32_t& at(const unsigned int index) const { if (index >= count) throw out_of_range("cigar_t::at"); return data()[index]; };
 		uint32_t operation(unsigned int index) const { return bam_cigar_op(this->at(index)); };
 		uint32_t op_length(unsigned int index) const { return bam_cigar_oplen(this->at(index)); };
 };

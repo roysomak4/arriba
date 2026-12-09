@@ -52,6 +52,8 @@ void add_chimeric_alignment(mates_t& mates, const bam1_t* bam_record, const bool
 	// convert bam1_t structure into our own structure and discard information we don't need
 	mates.single_end = !(bam_record->core.flag & BAM_FPAIRED);
 	mates.duplicate = mates.duplicate || (bam_record->core.flag & BAM_FDUP);
+	if (mates.empty())
+		mates.reserve(3); // most reads are split reads with 3 alignments => avoid reallocation and a fourth, unused slot (saves memory)
 	mates.resize(mates.size()+1);
 	alignment_t& alignment = mates[mates.size()-1];
 	alignment.strand = get_strand(bam_record);
