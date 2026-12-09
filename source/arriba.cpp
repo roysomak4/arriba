@@ -433,12 +433,12 @@ int main(int argc, char **argv) {
 
 	if (options.filters.at("mismatches")) {
 		cout << get_time_string() << " Filtering reads with a mismatch p-value <=" << options.mismatch_pvalue_cutoff << " " << flush;
-		cout << "(remaining=" << filter_mismatches(chimeric_alignments, assembly, interesting_contigs, viral_contigs, 0.01, options.mismatch_pvalue_cutoff) << ")" << endl;
+		cout << "(remaining=" << filter_mismatches(chimeric_alignments, assembly, interesting_contigs, viral_contigs, 0.01, options.mismatch_pvalue_cutoff, options.threads) << ")" << endl;
 	}
 
 	if (options.filters.at("low_entropy")) {
 		cout << get_time_string() << " Filtering reads with low entropy (k-mer content >=" << (options.max_kmer_content*100) << "%) " << flush;
-		cout << "(remaining=" << filter_low_entropy(chimeric_alignments, 3, options.max_kmer_content, options.max_itd_length) << ")" << endl;
+		cout << "(remaining=" << filter_low_entropy(chimeric_alignments, 3, options.max_kmer_content, options.max_itd_length, options.threads) << ")" << endl;
 	}
 
 	cout << get_time_string() << " Finding fusions and counting supporting reads " << flush;
@@ -559,7 +559,7 @@ int main(int argc, char **argv) {
 	// soft-clipped breakpoints, which are easier to remove by blacklisting, because they are more recurrent
 	if (options.filters.at("blacklist") && !options.blacklist_file.empty()) {
 		cout << get_time_string() << " Filtering blacklisted fusions in '" << options.blacklist_file << "' " << flush;
-		cout << "(remaining=" << filter_blacklisted_ranges(fusions, options.blacklist_file, contigs, gene_names, options.evalue_cutoff, max_mate_gap) << ")" << endl;
+		cout << "(remaining=" << filter_blacklisted_ranges(fusions, options.blacklist_file, contigs, gene_names, options.evalue_cutoff, max_mate_gap, options.threads) << ")" << endl;
 	}
 
 	if (options.filters.at("short_anchor")) {

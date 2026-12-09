@@ -5,6 +5,6 @@
 
 using namespace std;
 
-unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, const unsigned int kmer_length, const float kmer_content, const unsigned int max_itd_length);
+unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, const unsigned int kmer_length, const float kmer_content, const unsigned int max_itd_length, const unsigned int threads = 1);
 
 #endif /* FILTER_LOW_ENTROPY_H */

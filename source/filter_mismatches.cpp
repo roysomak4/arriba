@@ -6,6 +6,7 @@
 #include "assembly.hpp"
 #include "common.hpp"
 #include "filter_mismatches.hpp"
+#include "parallel.hpp"
 
 using namespace std;
 
@@ -102,7 +103,7 @@ bool test_mismatch_probability(const alignment_t& alignment, const string& seque
 		return false;
 }
 
-unsigned int filter_mismatches(chimeric_alignments_t& chimeric_alignments, const assembly_t& assembly, const vector<bool>& interesting_contigs, const vector<bool>& viral_contigs, const float mismatch_probability, const float pvalue_cutoff) {
+unsigned int filter_mismatches(chimeric_alignments_t& chimeric_alignments, const assembly_t& assembly, const vector<bool>& interesting_contigs, const vector<bool>& viral_contigs, const float mismatch_probability, const float pvalue_cutoff, const unsigned int threads) {
 
 	// calculate size of genome
 	// we'll need this to calculate the probability of finding a match in the genome given a random sequence of bases
@@ -111,11 +112,13 @@ unsigned int filter_mismatches(chimeric_alignments_t& chimeric_alignments, const
 		if (interesting_contigs[contig])
 			genome_size += assembly.at(contig).size();
 
-	unsigned int remaining = 0;
-	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment) {
-
-		if (chimeric_alignment->second.filter != FILTER_none)
-			continue; // read has already been filtered
+	// each read is checked independently of all others => check them in parallel
+	vector<chimeric_alignments_t::iterator> unfiltered_chimeric_alignments;
+	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment)
+		if (chimeric_alignment->second.filter == FILTER_none) // skip reads which have already been filtered
+			unfiltered_chimeric_alignments.push_back(chimeric_alignment);
+	parallel_for(unfiltered_chimeric_alignments.size(), threads, [&](const size_t i) {
+		chimeric_alignments_t::iterator chimeric_alignment = unfiltered_chimeric_alignments[i];
 
 		// discard chimeric alignments which have too many mismatches
 		if (chimeric_alignment->second.size() == 2) { // discordant mates
@@ -123,18 +126,21 @@ unsigned int filter_mismatches(chimeric_alignments_t& chimeric_alignments, const
 			if (!viral_contigs[chimeric_alignment->second[MATE1].contig] && test_mismatch_probability(chimeric_alignment->second[MATE1], chimeric_alignment->second[MATE1].sequence, assembly, mismatch_probability, genome_size, pvalue_cutoff, chimeric_alignment->second.multimapper && !viral_contigs[chimeric_alignment->second[MATE2].contig]) ||
 			    !viral_contigs[chimeric_alignment->second[MATE2].contig] && test_mismatch_probability(chimeric_alignment->second[MATE2], chimeric_alignment->second[MATE2].sequence, assembly, mismatch_probability, genome_size, pvalue_cutoff, chimeric_alignment->second.multimapper && !viral_contigs[chimeric_alignment->second[MATE1].contig])) {
 				chimeric_alignment->second.filter = FILTER_mismatches;
-				continue;
+				return;
 			}
 		} else { // split read
 			if (!viral_contigs[chimeric_alignment->second[MATE1].contig] && test_mismatch_probability(chimeric_alignment->second[MATE1], chimeric_alignment->second[MATE1].sequence, assembly, mismatch_probability, genome_size, pvalue_cutoff, chimeric_alignment->second.multimapper && !viral_contigs[chimeric_alignment->second[SUPPLEMENTARY].contig]) ||
 			    !viral_contigs[chimeric_alignment->second[SUPPLEMENTARY].contig] && test_mismatch_probability(chimeric_alignment->second[SUPPLEMENTARY], (chimeric_alignment->second[SUPPLEMENTARY].strand == chimeric_alignment->second[SPLIT_READ].strand) ? chimeric_alignment->second[SPLIT_READ].sequence : dna_to_reverse_complement(chimeric_alignment->second[SPLIT_READ].sequence), assembly, mismatch_probability, genome_size, pvalue_cutoff, chimeric_alignment->second.multimapper && !viral_contigs[chimeric_alignment->second[MATE1].contig])) {
 				chimeric_alignment->second.filter = FILTER_mismatches;
-				continue;
+				return;
 			}
 		}
+	});
 
-		++remaining;
-	}
+	unsigned int remaining = 0;
+	for (auto chimeric_alignment = unfiltered_chimeric_alignments.begin(); chimeric_alignment != unfiltered_chimeric_alignments.end(); ++chimeric_alignment)
+		if ((**chimeric_alignment).second.filter == FILTER_none)
+			++remaining;
 	return remaining;
 }
 

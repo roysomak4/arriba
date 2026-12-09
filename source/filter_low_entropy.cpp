@@ -1,14 +1,22 @@
 #include <cmath>
+#include <vector>
 #include "sam.h"
 #include "common.hpp"
 #include "filter_low_entropy.hpp"
+#include "parallel.hpp"
 #include "filter_mismappers.hpp"
 
 using namespace std;
 
-unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, const unsigned int kmer_length, const float kmer_content, const unsigned int max_itd_length) {
+unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, const unsigned int kmer_length, const float kmer_content, const unsigned int max_itd_length, const unsigned int threads) {
 
-	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment) {
+	// each read is checked independently of all others => check them in parallel
+	vector<chimeric_alignments_t::iterator> all_chimeric_alignments;
+	all_chimeric_alignments.reserve(chimeric_alignments.size());
+	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment)
+		all_chimeric_alignments.push_back(chimeric_alignment);
+	parallel_for(all_chimeric_alignments.size(), threads, [&](const size_t i) {
+		chimeric_alignments_t::iterator chimeric_alignment = all_chimeric_alignments[i];
 
 		// all alignments that look like internal tandem duplications are checked for low entropy,
 		// even if they have already been removed by previous filters, because low entropy regions
@@ -28,7 +36,7 @@ unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, cons
 
 		if (!is_internal_tandem_duplication || chimeric_alignment->second.filter == FILTER_duplicates)
 			if (chimeric_alignment->second.filter != FILTER_none)
-	                        continue; // read has already been filtered
+				return; // read has already been filtered
 
 		// look for recurrent k-mers in read sequence
 		// if there are too many, discard the reads
@@ -94,15 +102,13 @@ unsigned int filter_low_entropy(chimeric_alignments_t& chimeric_alignments, cons
 						    kmer_count_aligned1[kmer_as_int] >= max_kmer_count_aligned1 ||
 						    kmer_count_aligned2[kmer_as_int] >= max_kmer_count_aligned2) {
 							chimeric_alignment->second.filter = FILTER_low_entropy;
-							goto next_read;
+							return;
 						}
 					}
 				}
 			}
 		}
-
-		next_read: continue;
-	}
+	});
 
 	unsigned int remaining = 0;
 	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment)

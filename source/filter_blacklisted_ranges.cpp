@@ -10,11 +10,12 @@
 #include "annotation.hpp"
 #include "read_compressed_file.hpp"
 #include "filter_blacklisted_ranges.hpp"
+#include "parallel.hpp"
 
 using namespace std;
 
 // convert string representation of a range into coordinates
-bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& blacklist_item) {
+bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& blacklist_item, const bool print_warnings) {
 
 	size_t separator = range.find_last_of(':'); // split by last colon, because there could be colons in the contig name
 	if (separator < range.size())
@@ -23,7 +24,7 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 	string contig_name, start_and_end_position;
 	tsv >> contig_name >> start_and_end_position;
 	if (tsv.fail() || contig_name.empty() || start_and_end_position.empty()) {
-		cerr << "WARNING: unknown gene or malformed range: " << range << endl;
+		if (print_warnings) cerr << "WARNING: unknown gene or malformed range: " << range << endl;
 		return false;
 	}
 
@@ -52,7 +53,7 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 	} else { // contig does not end on asterisk => look for identical name
 		contig = contigs.find(contig_name);
 		if (contig == contigs.end())
-			cerr << "WARNING: unknown gene or malformed range: " << range << endl;
+			if (print_warnings) cerr << "WARNING: unknown gene or malformed range: " << range << endl;
 	}
 	if (contig == contigs.end())
 		return false;
@@ -62,7 +63,7 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 	tsv_stream_t tsv2(start_and_end_position, '-');
 	if (start_and_end_position.find('-') < start_and_end_position.size()) { // range has start and end (chr:start-end)
 		if ((tsv2 >> blacklist_item.start >> blacklist_item.end).fail()) {
-			cerr << "WARNING: unknown gene or malformed range: " << range << endl;
+			if (print_warnings) cerr << "WARNING: unknown gene or malformed range: " << range << endl;
 			return false;
 		}
 		blacklist_item.start--; // convert to zero-based coordinate
@@ -70,7 +71,7 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 
 	} else { // range is a single base (chr:position)
 		if ((tsv2 >> blacklist_item.start).fail()) {
-			cerr << "WARNING: unknown gene or malformed range: " << range << endl;
+			if (print_warnings) cerr << "WARNING: unknown gene or malformed range: " << range << endl;
 			return false;
 		}
 		blacklist_item.start--; // convert to zero-based coordinate
@@ -81,10 +82,10 @@ bool parse_range(string range, const contigs_t& contigs, blacklist_item_t& black
 }
 
 // parse string representation of a blacklist rule
-bool parse_blacklist_item(const string& text, blacklist_item_t& blacklist_item, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const bool allow_keyword) {
+bool parse_blacklist_item(const string& text, blacklist_item_t& blacklist_item, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const bool allow_keyword, const bool print_warnings) {
 
 	if (text.empty()) {
-		cerr << "WARNING: encountered a line with an empty column => skipped" << endl;
+		if (print_warnings) cerr << "WARNING: encountered a line with an empty column => skipped" << endl;
 		return false;
 	}
 
@@ -107,7 +108,7 @@ bool parse_blacklist_item(const string& text, blacklist_item_t& blacklist_item, 
 		blacklist_item.contig = gene->second->contig;
 		blacklist_item.start = gene->second->start;
 		blacklist_item.end = gene->second->end;
-	} else if (parse_range(text, contigs, blacklist_item)) { // text is a range
+	} else if (parse_range(text, contigs, blacklist_item, print_warnings)) { // text is a range
 		if (blacklist_item.start == blacklist_item.end) {
 			blacklist_item.type = BLACKLIST_POSITION;
 		} else {
@@ -230,7 +231,7 @@ void get_genome_bins_from_range(const contig_t contig, const position_t start, c
 		genome_bins.push_back(make_tuple(contig, position*bucket_size));
 }
 
-unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap) {
+unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap, const unsigned int threads) {
 
 	// index fusions by coordinate
 	unordered_map< genome_bin_t, set<fusion_t*> > fusions_by_coordinate;
@@ -251,44 +252,68 @@ unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blackli
 	}
 
 	// load blacklist from file
+	// the file has millions of lines => parse and match them in parallel, in chunks to limit memory usage
+	// whether a fusion matches a blacklist item does not depend on other blacklist items, so the order of matching is irrelevant
 	autodecompress_file_t blacklist_file(blacklist_file_path);
-	string line;
-	while (blacklist_file.getline(line)) {
+	const size_t chunk_size = 100000;
+	vector<string> lines;
+	vector<char> malformed;
+	vector< vector<fusion_t*> > matches;
+	bool end_of_file = false;
+	while (!end_of_file) {
 
-		// skip comment lines
-		if (line.empty() || line[0] == '#')
-			continue;
+		// read next chunk of lines
+		lines.clear();
+		string line;
+		while (lines.size() < chunk_size && !(end_of_file = !blacklist_file.getline(line)))
+			if (!line.empty() && line[0] != '#') // skip comment lines
+				lines.push_back(line);
+		malformed.assign(lines.size(), false);
+		matches.assign(lines.size(), vector<fusion_t*>());
 
-		// parse line
-		tsv_stream_t tsv(line);
-		string range1, range2;
-		tsv >> range1 >> range2;
-		blacklist_item_t item1, item2;
-		if (!parse_blacklist_item(range1, item1, contigs, genes, false) ||
-		    !parse_blacklist_item(range2, item2, contigs, genes, true))
-			continue;
+		parallel_for(lines.size(), threads, [&](const size_t i) {
 
-		// find all fusions with breakpoints in the vicinity of the blacklist items
-		genome_bins_t genome_bins;
-		if (item1.type == BLACKLIST_POSITION || item1.type == BLACKLIST_RANGE || item1.type == BLACKLIST_GENE)
-			get_genome_bins_from_range(item1.contig, item1.start-max_mate_gap, item1.end+max_mate_gap, genome_bins);
-		if (item2.type == BLACKLIST_POSITION || item2.type == BLACKLIST_RANGE || item2.type == BLACKLIST_GENE)
-			get_genome_bins_from_range(item2.contig, item2.start-max_mate_gap, item2.end+max_mate_gap, genome_bins);
-		for (auto genome_bin = genome_bins.begin(); genome_bin != genome_bins.end(); ++genome_bin) {
-			auto fusions_near_coordinate = fusions_by_coordinate.find(*genome_bin);
-			if (fusions_near_coordinate != fusions_by_coordinate.end()) {
-				for (auto fusion = fusions_near_coordinate->second.begin(); fusion != fusions_near_coordinate->second.end();) {
-					if (matches_blacklist_item(item1, **fusion, 1, max_mate_gap, evalue_cutoff) &&
-					    matches_blacklist_item(item2, **fusion, 2, max_mate_gap, evalue_cutoff) ||
-					    matches_blacklist_item(item1, **fusion, 2, max_mate_gap, evalue_cutoff) &&
-					    matches_blacklist_item(item2, **fusion, 1, max_mate_gap, evalue_cutoff)) {
-						(**fusion).filter = FILTER_blacklist;
-						fusions_near_coordinate->second.erase(fusion++); // remove fusion from index, so we don't check it again
-					} else {
-						++fusion;
-					}
-				}
+			// parse line (without warnings, because they would be printed in random order)
+			tsv_stream_t tsv(lines[i]);
+			string range1, range2;
+			tsv >> range1 >> range2;
+			blacklist_item_t item1, item2;
+			if (!parse_blacklist_item(range1, item1, contigs, genes, false, false) ||
+			    !parse_blacklist_item(range2, item2, contigs, genes, true, false)) {
+				malformed[i] = true;
+				return;
 			}
+
+			// find all fusions with breakpoints in the vicinity of the blacklist items
+			genome_bins_t genome_bins;
+			if (item1.type == BLACKLIST_POSITION || item1.type == BLACKLIST_RANGE || item1.type == BLACKLIST_GENE)
+				get_genome_bins_from_range(item1.contig, item1.start-max_mate_gap, item1.end+max_mate_gap, genome_bins);
+			if (item2.type == BLACKLIST_POSITION || item2.type == BLACKLIST_RANGE || item2.type == BLACKLIST_GENE)
+				get_genome_bins_from_range(item2.contig, item2.start-max_mate_gap, item2.end+max_mate_gap, genome_bins);
+			for (auto genome_bin = genome_bins.begin(); genome_bin != genome_bins.end(); ++genome_bin) {
+				auto fusions_near_coordinate = fusions_by_coordinate.find(*genome_bin);
+				if (fusions_near_coordinate != fusions_by_coordinate.end())
+					for (auto fusion = fusions_near_coordinate->second.begin(); fusion != fusions_near_coordinate->second.end(); ++fusion)
+						if (matches_blacklist_item(item1, **fusion, 1, max_mate_gap, evalue_cutoff) &&
+						    matches_blacklist_item(item2, **fusion, 2, max_mate_gap, evalue_cutoff) ||
+						    matches_blacklist_item(item1, **fusion, 2, max_mate_gap, evalue_cutoff) &&
+						    matches_blacklist_item(item2, **fusion, 1, max_mate_gap, evalue_cutoff))
+							matches[i].push_back(*fusion);
+			}
+		});
+
+		// discard matching fusions and report malformed lines in the order of the file
+		for (size_t i = 0; i < lines.size(); ++i) {
+			if (malformed[i]) { // parse again to print the warnings
+				tsv_stream_t tsv(lines[i]);
+				string range1, range2;
+				tsv >> range1 >> range2;
+				blacklist_item_t item1, item2;
+				if (parse_blacklist_item(range1, item1, contigs, genes, false))
+					parse_blacklist_item(range2, item2, contigs, genes, true);
+			}
+			for (auto fusion = matches[i].begin(); fusion != matches[i].end(); ++fusion)
+				(**fusion).filter = FILTER_blacklist;
 		}
 	}
 
