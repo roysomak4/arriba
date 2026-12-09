@@ -11,6 +11,8 @@ tar -xzf arriba_v2.5.1.tar.gz
 cd arriba_v2.5.1 && make # or use precompiled binaries
 ```
 
+Optionally, compile Arriba with `make ALLOCATOR=jemalloc` to replace the memory allocator of the C library with [jemalloc](https://github.com/jemalloc/jemalloc), which is downloaded and linked into the binary automatically. This makes Arriba about 15% faster and does not change the results. When building against shared libraries (`make bioconda`), `ALLOCATOR=jemalloc` links the system's jemalloc library instead.
+
 Arriba requires an assembly in FastA format, gene annotation in GTF format, and a STAR index built from the two. You can use your preferred assembly and annotation, as long as their coordinates are compatible with hg19/hs37d5/GRCh37 or hg38/GRCh38 or mm10/GRCm38 or mm39/GRCm39. If you use another assembly, then the coordinates in the blacklist will not match and the predictions will contain many false positives. GENCODE annotation is recommended over RefSeq due to more comprehensive annotation of immunoglobulin/T-cell receptor loci and splice sites, which improves sensitivity. If you do not already have the files and a STAR index, you can use the script `download_references.sh`. It downloads the files to the current working directory and builds a STAR index. Run the script without arguments to see a list of available files. Choose a file with the keyword `viral` if Arriba is supposed to detect viral integration sites. Note that this step requires ~45 GB of RAM and 8 cores (can be adjusted by setting the environment variable `THREADS`).
 
 ```bash

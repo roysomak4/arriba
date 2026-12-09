@@ -5,11 +5,17 @@ STATIC_LIBS := $(shell mkdir -p libraries && echo libraries)
 # compiler flags
 CXXFLAGS := -Wall -Wno-parentheses -pthread -std=c++0x -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fstack-protector-strong
 
+# optionally replace the memory allocator of glibc with jemalloc, which makes Arriba faster: make ALLOCATOR=jemalloc
+ifeq ($(ALLOCATOR),jemalloc)
+ALLOCATOR_A := $(STATIC_LIBS)/libjemalloc.a
+ALLOCATOR_SO := -ljemalloc
+endif
+
 # make a statically linked binary by default and a dynamically linked one for bioconda
 all:
-	$(MAKE) LIBS_A="$(STATIC_LIBS)/libhts.a $(STATIC_LIBS)/libdeflate.a $(STATIC_LIBS)/libz.a $(STATIC_LIBS)/libbz2.a $(STATIC_LIBS)/liblzma.a" arriba
+	$(MAKE) LIBS_A="$(STATIC_LIBS)/libhts.a $(STATIC_LIBS)/libdeflate.a $(STATIC_LIBS)/libz.a $(STATIC_LIBS)/libbz2.a $(STATIC_LIBS)/liblzma.a $(ALLOCATOR_A)" arriba
 bioconda:
-	$(MAKE) LIBS_SO="-ldl -lhts -ldeflate -lz -lbz2 -llzma -lm" arriba
+	$(MAKE) LIBS_SO="$(ALLOCATOR_SO) -ldl -lhts -ldeflate -lz -lbz2 -llzma -lm" arriba
 
 # make arriba executable
 arriba: $(SOURCE)/arriba.cpp $(SOURCE)/annotation.o $(SOURCE)/assembly.o $(SOURCE)/options.o $(SOURCE)/read_chimeric_alignments.o $(SOURCE)/filter_duplicates.o $(SOURCE)/filter_uninteresting_contigs.o $(SOURCE)/filter_viral_contigs.o $(SOURCE)/filter_top_expressed_viral_contigs.o $(SOURCE)/filter_low_coverage_viral_contigs.o $(SOURCE)/filter_inconsistently_clipped.o $(SOURCE)/filter_homopolymer.o $(SOURCE)/read_stats.o $(SOURCE)/fusions.o $(SOURCE)/filter_proximal_read_through.o $(SOURCE)/filter_same_gene.o $(SOURCE)/filter_small_insert_size.o $(SOURCE)/filter_long_gap.o $(SOURCE)/filter_hairpin.o $(SOURCE)/filter_multimappers.o $(SOURCE)/filter_mismatches.o $(SOURCE)/filter_low_entropy.o $(SOURCE)/filter_relative_support.o $(SOURCE)/filter_both_intronic.o $(SOURCE)/filter_non_coding_neighbors.o $(SOURCE)/filter_intragenic_both_exonic.o $(SOURCE)/recover_internal_tandem_duplication.o $(SOURCE)/filter_min_support.o $(SOURCE)/recover_known_fusions.o $(SOURCE)/recover_both_spliced.o $(SOURCE)/filter_blacklisted_ranges.o $(SOURCE)/filter_end_to_end.o $(SOURCE)/filter_in_vitro.o $(SOURCE)/merge_adjacent_fusions.o $(SOURCE)/select_best.o $(SOURCE)/filter_marginal_read_through.o $(SOURCE)/filter_short_anchor.o $(SOURCE)/filter_no_coverage.o $(SOURCE)/filter_homologs.o $(SOURCE)/filter_mismappers.o $(SOURCE)/recover_many_spliced.o $(SOURCE)/filter_genomic_support.o $(SOURCE)/recover_isoforms.o $(SOURCE)/annotate_tags.o $(SOURCE)/annotate_protein_domains.o $(SOURCE)/output_fusions.o $(SOURCE)/output_viewer.o $(SOURCE)/viewer_template.o $(SOURCE)/read_compressed_file.o
@@ -53,6 +59,11 @@ $(STATIC_LIBS)/libhts.a: $(STATIC_LIBS)/libdeflate.a $(STATIC_LIBS)/libz.a $(STA
 	$(call FETCH,https://github.com/samtools/htslib/releases/download/1.22.1/htslib-1.22.1.tar.bz2,3dfa6eeb71db719907fe3ef7c72cb2ec9965b20b58036547c858c89b58c342f7) && \
 	$(STATIC_LIBS)/bzip2-*/bzip2 -d -c $(STATIC_LIBS)/htslib-1.22.1.tar.bz2 | tar -xf - -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/htslib-*/ && $(MAKE) config.h && sed -i -e 's/CURL/DEFLATE/' config.h && $(MAKE) NONCONFIGURE_OBJS="" CPPFLAGS="$(CPPFLAGS) -I.." libhts.a && cp -r libhts.a htslib ..
+# the page size is fixed at 64 KiB, so that the binary also runs on aarch64 systems with 64 KiB pages (it works with 4 KiB pages, too)
+$(STATIC_LIBS)/libjemalloc.a: $(STATIC_LIBS)/libbz2.a
+	$(call FETCH,https://github.com/jemalloc/jemalloc/releases/download/5.3.0/jemalloc-5.3.0.tar.bz2,2db82d1e7119df3e71b7640219b6dfe84789bc0537983c3b7ac4f7189aecfeaa) && \
+	$(STATIC_LIBS)/bzip2-*/bzip2 -d -c $(STATIC_LIBS)/jemalloc-5.3.0.tar.bz2 | tar -xf - -C $(STATIC_LIBS) && \
+	cd $(STATIC_LIBS)/jemalloc-5.3.0/ && ./configure --disable-cxx --disable-stats --with-lg-page=16 && $(MAKE) build_lib_static && cp lib/libjemalloc.a ..
 
 # cleanup routine
 clean:
