@@ -769,6 +769,11 @@ unsigned int read_chimeric_alignments(const string& bam_file_path, const assembl
 
 	crash(sam_read1_status < -1, "failed to load alignments");
 
+	// free mates whose partner was never found (e.g., in filtered or truncated BAM files)
+	for (collated_bam_records_t::iterator orphan_mate = collated_bam_records.begin(); orphan_mate != collated_bam_records.end(); ++orphan_mate)
+		bam_destroy1(*orphan_mate);
+	collated_bam_records.clear();
+
 	// close BAM file
 	bam_destroy1(bam_record);
 	bam_hdr_destroy(bam_header);
