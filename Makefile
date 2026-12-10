@@ -52,12 +52,12 @@ $(STATIC_LIBS)/libbz2.a:
 	tar -xzf $(STATIC_LIBS)/bzip2-1.0.8.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/bzip2-*/ && $(MAKE) libbz2.a bzip2 && cp libbz2.a bzlib.h ..
 $(STATIC_LIBS)/liblzma.a:
-	$(call FETCH,https://sourceforge.net/projects/lzmautils/files/xz-5.8.1.tar.gz,507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543) && \
+	$(call FETCH,https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz,507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543) && \
 	tar -xzf $(STATIC_LIBS)/xz-5.8.1.tar.gz -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/xz-*/ && ./configure && $(MAKE) && cp -r src/liblzma/.libs/liblzma.a src/liblzma/api/lzma src/liblzma/api/lzma.h ..
 $(STATIC_LIBS)/libhts.a: $(STATIC_LIBS)/libdeflate.a $(STATIC_LIBS)/libz.a $(STATIC_LIBS)/libbz2.a $(STATIC_LIBS)/liblzma.a
-	$(call FETCH,https://github.com/samtools/htslib/releases/download/1.22.1/htslib-1.22.1.tar.bz2,3dfa6eeb71db719907fe3ef7c72cb2ec9965b20b58036547c858c89b58c342f7) && \
-	$(STATIC_LIBS)/bzip2-*/bzip2 -d -c $(STATIC_LIBS)/htslib-1.22.1.tar.bz2 | tar -xf - -C $(STATIC_LIBS) && \
+	$(call FETCH,https://github.com/samtools/htslib/releases/download/1.25/htslib-1.25.tar.bz2,158c271e4e2986bb2dd11283b640edc10c56695b293df77a109ce99480303730) && \
+	$(STATIC_LIBS)/bzip2-*/bzip2 -d -c $(STATIC_LIBS)/htslib-1.25.tar.bz2 | tar -xf - -C $(STATIC_LIBS) && \
 	cd $(STATIC_LIBS)/htslib-*/ && $(MAKE) config.h && sed -i -e 's/CURL/DEFLATE/' config.h && $(MAKE) NONCONFIGURE_OBJS="" CPPFLAGS="$(CPPFLAGS) -I.." libhts.a && cp -r libhts.a htslib ..
 # the page size is fixed at 64 KiB, so that the binary also runs on aarch64 systems with 64 KiB pages (it works with 4 KiB pages, too)
 $(STATIC_LIBS)/libjemalloc.a: $(STATIC_LIBS)/libbz2.a
