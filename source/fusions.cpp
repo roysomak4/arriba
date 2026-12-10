@@ -211,7 +211,7 @@ unsigned int find_fusions(chimeric_alignments_t& chimeric_alignments, fusions_t&
 		contig_t contig1, contig2;
 		position_t breakpoint1, breakpoint2;
 		direction_t direction1, direction2;
-		gene_set_t genes1, genes2;
+		const gene_set_t* genes1, * genes2; // pointers instead of copies, because copying the gene sets of every read is slow
 		bool exonic1, exonic2;
 		position_t anchor_start1, anchor_start2;
 
@@ -222,8 +222,8 @@ unsigned int find_fusions(chimeric_alignments_t& chimeric_alignments, fusions_t&
 			contig2 = chimeric_alignment->second[SUPPLEMENTARY].contig;
 			breakpoint1 = (chimeric_alignment->second[SPLIT_READ].strand == FORWARD) ? chimeric_alignment->second[SPLIT_READ].start : chimeric_alignment->second[SPLIT_READ].end;
 			breakpoint2 = (chimeric_alignment->second[SUPPLEMENTARY].strand == FORWARD) ? chimeric_alignment->second[SUPPLEMENTARY].end : chimeric_alignment->second[SUPPLEMENTARY].start;
-			genes1 = chimeric_alignment->second[SPLIT_READ].genes;
-			genes2 = chimeric_alignment->second[SUPPLEMENTARY].genes;
+			genes1 = &chimeric_alignment->second[SPLIT_READ].genes;
+			genes2 = &chimeric_alignment->second[SUPPLEMENTARY].genes;
 			direction1 = (chimeric_alignment->second[SPLIT_READ].strand == FORWARD) ? UPSTREAM : DOWNSTREAM;
 			direction2 = (chimeric_alignment->second[SUPPLEMENTARY].strand == FORWARD) ? DOWNSTREAM : UPSTREAM;
 			exonic1 = chimeric_alignment->second[SPLIT_READ].exonic;
@@ -245,8 +245,8 @@ unsigned int find_fusions(chimeric_alignments_t& chimeric_alignments, fusions_t&
 			}
 
 			// make a fusion from the given breakpoints
-			for (gene_set_t::iterator gene1 = genes1.begin(); gene1 != genes1.end(); ++gene1) {
-				for (gene_set_t::iterator gene2 = genes2.begin(); gene2 != genes2.end(); ++gene2) {
+			for (gene_set_t::const_iterator gene1 = genes1->begin(); gene1 != genes1->end(); ++gene1) {
+				for (gene_set_t::const_iterator gene2 = genes2->begin(); gene2 != genes2->end(); ++gene2) {
 
 					// copy properties of supporting read to fusion
 					pair<fusions_t::iterator,bool> is_new_fusion = fusions.insert(make_pair(make_tuple((**gene1).id, (**gene2).id, contig1, contig2, breakpoint1, breakpoint2, direction1, direction2), fusion_t()));
@@ -306,8 +306,8 @@ unsigned int find_fusions(chimeric_alignments_t& chimeric_alignments, fusions_t&
 			contig2 = chimeric_alignment->second[MATE2].contig;
 			breakpoint1 = (chimeric_alignment->second[MATE1].strand == FORWARD) ? chimeric_alignment->second[MATE1].end : chimeric_alignment->second[MATE1].start;
 			breakpoint2 = (chimeric_alignment->second[MATE2].strand == FORWARD) ? chimeric_alignment->second[MATE2].end : chimeric_alignment->second[MATE2].start;
-			genes1 = chimeric_alignment->second[MATE1].genes;
-			genes2 = chimeric_alignment->second[MATE2].genes;
+			genes1 = &chimeric_alignment->second[MATE1].genes;
+			genes2 = &chimeric_alignment->second[MATE2].genes;
 			direction1 = (chimeric_alignment->second[MATE1].strand == FORWARD) ? DOWNSTREAM : UPSTREAM;
 			direction2 = (chimeric_alignment->second[MATE2].strand == FORWARD) ? DOWNSTREAM : UPSTREAM;
 			exonic1 = chimeric_alignment->second[MATE1].exonic;
@@ -327,8 +327,8 @@ unsigned int find_fusions(chimeric_alignments_t& chimeric_alignments, fusions_t&
 			}
 
 			// make a fusion from the given breakpoints
-			for (gene_set_t::iterator gene1 = genes1.begin(); gene1 != genes1.end(); ++gene1) {
-				for (gene_set_t::iterator gene2 = genes2.begin(); gene2 != genes2.end(); ++gene2) {
+			for (gene_set_t::const_iterator gene1 = genes1->begin(); gene1 != genes1->end(); ++gene1) {
+				for (gene_set_t::const_iterator gene2 = genes2->begin(); gene2 != genes2->end(); ++gene2) {
 
 					// copy properties of supporting read to fusion
 					pair<fusions_t::iterator,bool> is_new_fusion = fusions.insert(make_pair(make_tuple((**gene1).id, (**gene2).id, contig1, contig2, breakpoint1, breakpoint2, direction1, direction2), fusion_t()));

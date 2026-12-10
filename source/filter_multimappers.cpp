@@ -120,22 +120,29 @@ bool fusion_has_more_support(const fusion_t* fusion, const fusion_t* current_bes
 unsigned int filter_multimappers(chimeric_alignments_t& chimeric_alignments, fusions_t& fusions, const exon_annotation_index_t& exon_annotation_index, const assembly_t& assembly, const unsigned int threads) {
 
 	// for each multi-mapper, find the fusion with the most supporting reads
+	// (this is only needed to break ties between multi-mapping alignments, so uniquely mapping reads are skipped)
 	unordered_map<mates_t*,fusion_t*> most_supported_fusion;
 	for (fusions_t::iterator fusion = fusions.begin(); fusion != fusions.end(); ++fusion) {
 		// cycle through split reads 1
 		for (auto chimeric_alignment = fusion->second.split_read1_list.begin(); chimeric_alignment != fusion->second.split_read1_list.end(); ++chimeric_alignment) {
+			if (!(**chimeric_alignment).second.multimapper)
+				continue;
 			fusion_t*& current_best = most_supported_fusion[&(**chimeric_alignment).second];
 			if (fusion_has_more_support(&fusion->second, current_best))
 				current_best = &fusion->second;
 		}
 		// cycle through split reads 2
 		for (auto chimeric_alignment = fusion->second.split_read2_list.begin(); chimeric_alignment != fusion->second.split_read2_list.end(); ++chimeric_alignment) {
+			if (!(**chimeric_alignment).second.multimapper)
+				continue;
 			fusion_t*& current_best = most_supported_fusion[&(**chimeric_alignment).second];
 			if (fusion_has_more_support(&fusion->second, current_best))
 				current_best = &fusion->second;
 		}
 		// cycle through discordant mates
 		for (auto chimeric_alignment = fusion->second.discordant_mate_list.begin(); chimeric_alignment != fusion->second.discordant_mate_list.end(); ++chimeric_alignment) {
+			if (!(**chimeric_alignment).second.multimapper)
+				continue;
 			fusion_t*& current_best = most_supported_fusion[&(**chimeric_alignment).second];
 			if (fusion_has_more_support(&fusion->second, current_best))
 				current_best = &fusion->second;
@@ -143,74 +150,43 @@ unsigned int filter_multimappers(chimeric_alignments_t& chimeric_alignments, fus
 	}
 
 	// calculating the alignment scores is the most expensive part and each score depends only on its own read
-	// => calculate the scores of all multi-mapping reads in parallel, in the order in which the loop below needs them
-	vector<mates_t*> multimappers;
-	{
-		string previous_name, current_name, next_name;
-		chimeric_alignments_t::iterator current = chimeric_alignments.begin();
-		if (current != chimeric_alignments.end())
-			next_name = strip_hi_tag_from_read_name(current->first);
-		for (; current != chimeric_alignments.end(); ++current) {
-			previous_name.swap(current_name);
-			current_name.swap(next_name);
-			next_name = (next(current) != chimeric_alignments.end()) ? strip_hi_tag_from_read_name(next(current)->first) : "";
-			if (current_name == previous_name && current != chimeric_alignments.begin() || current_name == next_name) // read belongs to a cluster of multi-mapping alignments
-				multimappers.push_back(&current->second);
-		}
-	}
+	// => calculate the scores of all multi-mapping reads in parallel
+	// (mark_multimappers() has marked all alignments which belong to a cluster of multi-mapping alignments)
+	vector<chimeric_alignments_t::iterator> multimappers;
+	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); chimeric_alignment != chimeric_alignments.end(); ++chimeric_alignment)
+		if (chimeric_alignment->second.multimapper)
+			multimappers.push_back(chimeric_alignment);
 	vector<int> multimapper_scores(multimappers.size());
 	parallel_for(multimappers.size(), threads, [&](const size_t i) {
-		multimapper_scores[i] = calculate_alignment_score(*multimappers[i], exon_annotation_index, assembly);
+		multimapper_scores[i] = calculate_alignment_score(multimappers[i]->second, exon_annotation_index, assembly);
 	});
-	size_t next_score = 0;
 
 	// for each group of multi-mapping alignments, pick the one with the highest alignment score
-	chimeric_alignments_t::iterator start_of_cluster = chimeric_alignments.begin();
-	string read_name = (!chimeric_alignments.empty()) ? strip_hi_tag_from_read_name(start_of_cluster->first) : "";
-	string next_read_name = read_name;
-	string cluster_name = read_name;
-	mates_t* best_alignment = NULL;
-	int best_alignment_score = INT_MIN;
-	for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); ; ++chimeric_alignment) {
+	for (size_t start_of_cluster = 0, end_of_cluster = 0; start_of_cluster < multimappers.size(); start_of_cluster = end_of_cluster) {
 
-		// the alignments are sorted by read number, so related alignments cluster together
-		// check if we are still in the same cluster of multi-mapping reads
-		read_name = next_read_name;
-		if (cluster_name != read_name) {
-			// this is the next cluster => go back over last cluster and discard all but the best multi-mapper
-			if (best_alignment != NULL)
-				for (chimeric_alignments_t::iterator chimeric_alignment2 = start_of_cluster; chimeric_alignment2 != chimeric_alignment; ++chimeric_alignment2)
-					if (&chimeric_alignment2->second != best_alignment)
-						if (chimeric_alignment2->second.filter == FILTER_none)
-							chimeric_alignment2->second.filter = FILTER_multimappers;
+		// the alignments are sorted by read name, so related alignments cluster together
+		while (end_of_cluster < multimappers.size() && same_read_name_without_hi_tag(multimappers[start_of_cluster]->first, multimappers[end_of_cluster]->first))
+			end_of_cluster++;
 
-			// initialize variables for new cluster
-			cluster_name = read_name;
-			start_of_cluster = chimeric_alignment;
-			best_alignment = NULL;
-			best_alignment_score = INT_MIN;
+		// remember the alignment with the best score
+		mates_t* best_alignment = NULL;
+		int best_alignment_score = INT_MIN;
+		for (size_t i = start_of_cluster; i < end_of_cluster; ++i) {
+			mates_t* alignment = &multimappers[i]->second;
+			if (best_alignment_score < multimapper_scores[i]) {
+				best_alignment = alignment;
+				best_alignment_score = multimapper_scores[i];
+			} else if (best_alignment_score == multimapper_scores[i]) { // when scores tie, pick the alignment that is associated with the fusion with more supporting reads
+				if (fusion_has_more_support(most_supported_fusion[alignment], most_supported_fusion[best_alignment]))
+					best_alignment = alignment;
+			}
 		}
 
-		// abort once all alignments have been processed
-		if (chimeric_alignment == chimeric_alignments.end())
-			break;
-
-		// peek into the next read
-		// we can skip the calculation of alignment score, if it is a uniquely mapping read
-		next_read_name = (next(chimeric_alignment) != chimeric_alignments.end()) ? strip_hi_tag_from_read_name(next(chimeric_alignment)->first) : "";
-		if (start_of_cluster == chimeric_alignment && next_read_name != read_name)
-			continue;
-
-		// calculate alignment score and remember the best one
-		crash(next_score >= multimappers.size() || multimappers[next_score] != &chimeric_alignment->second, "internal error: alignment scores out of sync");
-		int alignment_score = multimapper_scores[next_score++];
-		if (best_alignment_score < alignment_score) {
-			best_alignment = &chimeric_alignment->second;
-			best_alignment_score = alignment_score;
-		} else if (best_alignment_score == alignment_score) { // when scores tie, pick the alignment that is associated with the fusion with more supporting reads
-			if (fusion_has_more_support(most_supported_fusion[&chimeric_alignment->second], most_supported_fusion[best_alignment]))
-				best_alignment = &chimeric_alignment->second;
-		}
+		// discard all but the best multi-mapper
+		for (size_t i = start_of_cluster; i < end_of_cluster; ++i)
+			if (&multimappers[i]->second != best_alignment)
+				if (multimappers[i]->second.filter == FILTER_none)
+					multimappers[i]->second.filter = FILTER_multimappers;
 	}
 
 	// reduce the number of supporting reads if a read was discarded as a multi-mapper

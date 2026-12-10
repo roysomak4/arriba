@@ -50,7 +50,9 @@ void load_assembly(assembly_t& assembly, const string& fasta_file_path, contigs_
 
 			// get sequence
 			} else if (current_contig != USHRT_MAX) { // skip line if contig is undefined or not interesting
-				std::transform(line.begin(), line.end(), line.begin(), (int (*)(int))std::toupper); // convert sequence to uppercase
+				for (string::iterator base = line.begin(); base != line.end(); ++base) // convert sequence to uppercase (faster than std::toupper, which is equivalent in the default "C" locale)
+					if (*base >= 'a' && *base <= 'z')
+						*base -= 'a' - 'A';
 				assembly[current_contig] += line;
 			}
 		}

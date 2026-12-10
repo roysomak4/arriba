@@ -286,6 +286,12 @@ class mates_t: public vector<alignment_t> {
 typedef map<string,mates_t> chimeric_alignments_t; // this must be an ordered map, because finding multi-mapping reads requires reads to be grouped by name
 // convenience function to undo appending of the HI tag separated by a comma to distinguish multi-mapping reads
 inline string strip_hi_tag_from_read_name(const string& read_name) { return read_name.substr(0, read_name.find_last_of(',')); };
+// same as strip_hi_tag_from_read_name(x) == strip_hi_tag_from_read_name(y), but without making copies of the read names
+inline bool same_read_name_without_hi_tag(const string& x, const string& y) {
+	size_t x_length = min(x.find_last_of(','), x.size());
+	size_t y_length = min(y.find_last_of(','), y.size());
+	return x_length == y_length && x.compare(0, x_length, y, 0, y_length) == 0;
+};
 
 typedef unsigned char confidence_t;
 const confidence_t CONFIDENCE_LOW = 0;

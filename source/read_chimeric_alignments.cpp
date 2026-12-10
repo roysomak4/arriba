@@ -286,27 +286,44 @@ bool is_tandem_duplication(const bam1_t* bam_record, const assembly_t& assembly,
 	for (int contig_pos = alignment_window_start; contig_pos <= alignment_window_end; ++contig_pos) {
 
 		// align at given position and abort when too many mismatches have been encountered
+		// (this loop is hot, so it only counts matches; the boundaries of the alignment are determined below, if the alignment is good enough)
+		// mismatches in the non-template bases at the beginning are ignored, so they never abort the alignment
+		// => align the bases after them first and look at the non-template bases only if the alignment can still be good enough
+		const char* contig_window = contig_sequence.data() + contig_pos;
 		unsigned int matches = 0;
 		unsigned int mismatches = 0;
-		tandem_alignment.start = contig_sequence.size();
-		tandem_alignment.end = -1;
-		for (unsigned int i = 0; i < clipped_sequence_length; i++) {
-			int read_pos = (alignment_direction == +1) ? i : clipped_sequence_length - 1 - i;
-			if (contig_sequence[contig_pos+read_pos] == clipped_sequence[read_pos]) {
+		unsigned int aligned_length = max_non_template_bases;
+		for (int read_pos = (alignment_direction == +1) ? aligned_length : clipped_sequence_length - 1 - aligned_length; aligned_length < clipped_sequence_length; ++aligned_length, read_pos += alignment_direction) {
+			if (contig_window[read_pos] == clipped_sequence[read_pos]) {
 				matches++;
-				if (contig_pos + read_pos < tandem_alignment.start)
-					tandem_alignment.start = contig_pos + read_pos;
-				if (contig_pos + read_pos > tandem_alignment.end)
-					tandem_alignment.end = contig_pos + read_pos;
-			} else if (i >= max_non_template_bases) {
+			} else {
 				mismatches++;
 				if (mismatches > max_mismatches)
 					break;
 			}
 		}
+		if (matches + max_non_template_bases < min_alignment_length && matches + max_non_template_bases + mismatches < clipped_sequence_length)
+			continue; // the alignment cannot be good enough, even if all non-template bases match
+		for (unsigned int i = 0; i < max_non_template_bases; i++) {
+			int read_pos = (alignment_direction == +1) ? i : clipped_sequence_length - 1 - i;
+			if (contig_window[read_pos] == clipped_sequence[read_pos])
+				matches++;
+		}
 
 		// return tandem alignment as result if it has sufficient quality
 		if (matches >= min_alignment_length || matches + mismatches == clipped_sequence_length) {
+			// the alignment spans from the leftmost to the rightmost matching base among the bases compared above
+			tandem_alignment.start = contig_sequence.size();
+			tandem_alignment.end = -1;
+			for (unsigned int i = 0; i < aligned_length; i++) {
+				int read_pos = (alignment_direction == +1) ? i : clipped_sequence_length - 1 - i;
+				if (contig_window[read_pos] == clipped_sequence[read_pos]) {
+					if (contig_pos + read_pos < tandem_alignment.start)
+						tandem_alignment.start = contig_pos + read_pos;
+					if (contig_pos + read_pos > tandem_alignment.end)
+						tandem_alignment.end = contig_pos + read_pos;
+				}
+			}
 			tandem_alignment.strand = get_strand(bam_record);
 			tandem_alignment.first_in_pair = bam_record->core.flag & BAM_FREAD1;
 			tandem_alignment.contig = bam_record->core.tid;
@@ -817,7 +834,7 @@ unsigned int mark_multimappers(chimeric_alignments_t& chimeric_alignments) {
 	unsigned int count = 0;
 	if (!chimeric_alignments.empty())
 		for (chimeric_alignments_t::iterator chimeric_alignment = chimeric_alignments.begin(); next(chimeric_alignment) != chimeric_alignments.end(); ++chimeric_alignment)
-			if (strip_hi_tag_from_read_name(chimeric_alignment->first) == strip_hi_tag_from_read_name(next(chimeric_alignment)->first)) {
+			if (same_read_name_without_hi_tag(chimeric_alignment->first, next(chimeric_alignment)->first)) {
 				chimeric_alignment->second.multimapper = true;
 				next(chimeric_alignment)->second.multimapper = true;
 				count++;
