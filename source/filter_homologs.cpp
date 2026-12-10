@@ -62,6 +62,24 @@ bool is_homolog(const gene_t gene1, const gene_t gene2, const kmer_indices_t& km
 	return false;
 }
 
+// number of supporting read types (split reads 1, split reads 2, discordant mates) of a fusion
+unsigned int count_anchors(const fusion_t& fusion) {
+	return (fusion.split_reads1 > 0) + (fusion.split_reads2 > 0) + (fusion.discordant_mates > 0);
+}
+
+// sort fusions by the criteria used to decide which of two fusions with homologous partners is kept (best first),
+// followed by purely technical tie-breakers for deterministic behavior
+bool sort_fusions_by_homolog_priority(const fusion_t* x, const fusion_t* y) {
+	if (count_anchors(*x) != count_anchors(*y))
+		return count_anchors(*x) > count_anchors(*y);
+	if (x->supporting_reads() != y->supporting_reads())
+		return x->supporting_reads() > y->supporting_reads();
+	if (x->evalue != y->evalue)
+		return x->evalue < y->evalue;
+	return make_tuple(x->contig1, x->contig2, x->breakpoint1, x->breakpoint2, x->direction1, x->direction2, x->gene1->id, x->gene2->id) <
+	       make_tuple(y->contig1, y->contig2, y->breakpoint1, y->breakpoint2, y->direction1, y->direction2, y->gene1->id, y->gene2->id);
+}
+
 unsigned int filter_homologs(fusions_t& fusions, const kmer_indices_t& kmer_indices, const char kmer_length, const assembly_t& assembly, const float max_identity_fraction) {
 
 	// select non-discarded fusions for better speed,
@@ -69,7 +87,11 @@ unsigned int filter_homologs(fusions_t& fusions, const kmer_indices_t& kmer_indi
 	list<fusion_t*> remaining_fusions;
 	for (fusions_t::iterator fusion = fusions.begin(); fusion != fusions.end(); ++fusion)
 		if (fusion->second.filter == FILTER_none)
-			remaining_fusions.push_front(&fusion->second);
+			remaining_fusions.push_back(&fusion->second);
+
+	// process the best fusions first, so that a fusion is only ever compared with fusions that have poorer or equal support,
+	// otherwise the outcome would depend on the order of the fusions in the hash table, i.e., on the implementation of the standard library
+	remaining_fusions.sort(sort_fusions_by_homolog_priority);
 
 	// discard fusion, if gene1 and gene2 are homologs
 	for (auto fusion = remaining_fusions.begin(); fusion != remaining_fusions.end(); ++fusion) {
@@ -111,8 +133,8 @@ unsigned int filter_homologs(fusions_t& fusions, const kmer_indices_t& kmer_indi
 					continue; // the given fusions have no genes in common
 
 				// find out which fusion has better alignments
-				unsigned int anchor1 = ((**fusion).split_reads1 > 0) + ((**fusion).split_reads2 > 0) + ((**fusion).discordant_mates > 0);
-				unsigned int anchor2 = ((**other_fusion).split_reads1 > 0) + ((**other_fusion).split_reads2 > 0) + ((**other_fusion).discordant_mates > 0);
+				unsigned int anchor1 = count_anchors(**fusion);
+				unsigned int anchor2 = count_anchors(**other_fusion);
 
 				// check if the fusion partners geneB and geneC are homologs
 				if (is_homolog(homolog1, homolog2, kmer_indices, kmer_length, assembly, max_identity_fraction)) {
