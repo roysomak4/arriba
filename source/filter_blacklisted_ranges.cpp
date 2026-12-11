@@ -231,7 +231,7 @@ void get_genome_bins_from_range(const contig_t contig, const position_t start, c
 		genome_bins.push_back(make_tuple(contig, position*bucket_size));
 }
 
-unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap, const unsigned int threads) {
+unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap, const unordered_set<const fusion_t*>& recovered_known_fusions, const unsigned int threads) {
 
 	// index fusions by coordinate
 	unordered_map< genome_bin_t, set<fusion_t*> > fusions_by_coordinate;
@@ -284,6 +284,10 @@ unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blackli
 				return;
 			}
 
+			// the keyword 'filter_spliced' only blocks the recovery by the filter 'spliced',
+			// not the recovery of fusions in the list of known fusions
+			const bool spare_known_fusions = item1.type == BLACKLIST_FILTER_SPLICED || item2.type == BLACKLIST_FILTER_SPLICED;
+
 			// find all fusions with breakpoints in the vicinity of the blacklist items
 			genome_bins_t genome_bins;
 			if (item1.type == BLACKLIST_POSITION || item1.type == BLACKLIST_RANGE || item1.type == BLACKLIST_GENE)
@@ -294,7 +298,9 @@ unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blackli
 				auto fusions_near_coordinate = fusions_by_coordinate.find(*genome_bin);
 				if (fusions_near_coordinate != fusions_by_coordinate.end())
 					for (auto fusion = fusions_near_coordinate->second.begin(); fusion != fusions_near_coordinate->second.end(); ++fusion)
-						if (matches_blacklist_item(item1, **fusion, 1, max_mate_gap, evalue_cutoff) &&
+						if (spare_known_fusions && recovered_known_fusions.count(*fusion))
+							continue;
+						else if (matches_blacklist_item(item1, **fusion, 1, max_mate_gap, evalue_cutoff) &&
 						    matches_blacklist_item(item2, **fusion, 2, max_mate_gap, evalue_cutoff) ||
 						    matches_blacklist_item(item1, **fusion, 2, max_mate_gap, evalue_cutoff) &&
 						    matches_blacklist_item(item2, **fusion, 1, max_mate_gap, evalue_cutoff))

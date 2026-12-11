@@ -4,6 +4,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common.hpp"
 
@@ -30,6 +31,6 @@ typedef tuple<contig_t,position_t> genome_bin_t;
 typedef vector<genome_bin_t> genome_bins_t;
 void get_genome_bins_from_range(const contig_t contig, const position_t start, const position_t end, genome_bins_t& genome_bins);
 
-unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap, const unsigned int threads = 1);
+unsigned int filter_blacklisted_ranges(fusions_t& fusions, const string& blacklist_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const float evalue_cutoff, const int max_mate_gap, const unordered_set<const fusion_t*>& recovered_known_fusions, const unsigned int threads = 1);
 
 #endif /* FILTER_BLACKLISTED_RANGES_H */

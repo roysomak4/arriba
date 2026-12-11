@@ -3,12 +3,13 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include "common.hpp"
 #include "annotation.hpp"
 #include "read_stats.hpp"
 
 using namespace std;
 
-unsigned int recover_known_fusions(fusions_t& fusions, const string& known_fusions_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const coverage_t& coverage, const int max_mate_gap);
+unsigned int recover_known_fusions(fusions_t& fusions, const string& known_fusions_file_path, const contigs_t& contigs, const unordered_map<string,gene_t>& genes, const coverage_t& coverage, const int max_mate_gap, unordered_set<const fusion_t*>& recovered_fusions);
 
 #endif /* RECOVER_KNOWN_FUSIONS_H */

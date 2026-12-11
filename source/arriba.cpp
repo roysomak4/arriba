@@ -8,6 +8,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common.hpp"
 #include "annotation.hpp"
@@ -505,9 +506,10 @@ int main(int argc, char **argv) {
 	}
 
 	// this step must come right after the 'relative_support' and 'min_support' filters
+	unordered_set<const fusion_t*> recovered_known_fusions; // the blacklist keyword 'filter_spliced' must not discard these
 	if (!options.known_fusions_file.empty() && options.filters.at("known_fusions")) {
 		cout << get_time_string() << " Searching for known fusions in '" << options.known_fusions_file << "' " << flush;
-		cout << "(remaining=" << recover_known_fusions(fusions, options.known_fusions_file, contigs, gene_names, coverage, max_mate_gap) << ")" << endl;
+		cout << "(remaining=" << recover_known_fusions(fusions, options.known_fusions_file, contigs, gene_names, coverage, max_mate_gap, recovered_known_fusions) << ")" << endl;
 	}
 
 	// this step must come after the 'merge_adjacent' filter,
@@ -559,7 +561,7 @@ int main(int argc, char **argv) {
 	// soft-clipped breakpoints, which are easier to remove by blacklisting, because they are more recurrent
 	if (options.filters.at("blacklist") && !options.blacklist_file.empty()) {
 		cout << get_time_string() << " Filtering blacklisted fusions in '" << options.blacklist_file << "' " << flush;
-		cout << "(remaining=" << filter_blacklisted_ranges(fusions, options.blacklist_file, contigs, gene_names, options.evalue_cutoff, max_mate_gap, options.threads) << ")" << endl;
+		cout << "(remaining=" << filter_blacklisted_ranges(fusions, options.blacklist_file, contigs, gene_names, options.evalue_cutoff, max_mate_gap, recovered_known_fusions, options.threads) << ")" << endl;
 	}
 
 	if (options.filters.at("short_anchor")) {
