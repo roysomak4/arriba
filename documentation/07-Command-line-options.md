@@ -8,8 +8,10 @@ arriba [-c Chimeric.out.sam] -x Aligned.out.sam \
        -g annotation.gtf -a assembly.fa \
        [-b blacklists.tsv] [-k known_fusions.tsv] [-d structural_variants_from_WGS.tsv] \
        [-t tags.tsv] [-p protein_domains.gff3] \
-       -o fusions.tsv [-O fusions.discarded.tsv] \
+       -o fusions.tsv [-O fusions.discarded.tsv] [-w report.html [-r refseq_ids.tsv]] \
        [OPTIONS]
+
+arriba -W report.html   # regenerate the HTML report from report.json
 ```
 
 **Options**
@@ -49,6 +51,15 @@ arriba [-c Chimeric.out.sam] -x Aligned.out.sam \
  
 `-d FILE`
 : Tab-separated file with coordinates of structural variants found using whole-genome sequencing data. These coordinates serve to increase sensitivity towards weakly expressed fusions and to eliminate fusions with low confidence. Refer to section [Structural variant calls from WGS](04-Input-files#structural-variant-calls-from-wgs) for a description of the expected file format. The file may be gzip-compressed.
+
+`-w FILE`
+: Write a standalone, interactive HTML report of the fusions that passed all filters (see section [Visualization](06-Visualization#interactive-html-report)). The data behind the report are written to a JSON file next to it (`report.html` => `report.json`). The report is most informative when protein domains are given (`-p`). Cytobands are loaded automatically from the Arriba database, if the cytoband file is found in the same directory as the files passed via `-p`, `-b` or `-k`. The report does not need a web server or internet access and can be opened in any modern browser.
+
+`-W FILE`
+: Regenerate the HTML report given by `-w` from the JSON file written by a previous run with `-w` (`report.html` is regenerated from `report.json`). No other parameters are needed. This is useful to update reports after upgrading Arriba, without running the fusion detection again.
+
+`-r FILE`
+: Tab-separated file which maps Ensembl transcript IDs (first column) to RefSeq transcript IDs (second column), such as the file `gencode.vXX.metadata.RefSeq.gz` of the GENCODE release that matches the annotation. When given, the report written by `-w` shows the RefSeq IDs next to the transcripts. The file may be gzip-compressed.
 
 `-D MAX_GENOMIC_BREAKPOINT_DISTANCE`
 : When a file with genomic breakpoints obtained from whole-genome sequencing is supplied via the parameter `-d`, this parameter determines how far a genomic breakpoint may be away from a transcriptomic breakpoint to still consider it as a related event. For events inside genes, the distance is added to the end of the gene; for intergenic events, the distance threshold is applied as is. Default: `100000`
@@ -133,7 +144,7 @@ Even when an unstranded library is processed, Arriba can often infer the strand 
 : Required absolute number of supporting reads to report an internal tandem duplication. Default: `10`
 
 `-@ THREADS`
-: Number of threads to use for BAM/CRAM file reading. This parameter only affects BAM/CRAM file reading and not the subsequent filters, which do not support multi-threading. Note that in most situations a single thread already reaches peak performance. Adding more threads only creates additional overhead. For example, when piping alignments directly from STAR to Arriba, there is no point in using more than one thread, because Arriba can process the alignments much faster than STAR can produce them. Multi-threading only makes sense in situations where Arriba reads from an existing BAM/CRAM file and only when the file is attached via fast storage. In all other situations, there is usually another bottleneck which precludes a speedup. Even in situations where a speedup is possible, it is typically not more than ~30% due to bottlenecks internal to Arriba. Using more than two threads is also not sensible, since it almost never improves performance further.
+: Number of threads to use. Threads speed up the decompression of BAM/CRAM files, the annotation of alignments, the filters `mismatches`, `low_entropy`, `multimappers`, `blacklist` and `mismappers`, and the writing of the discarded fusions file (`-O`). The remaining steps run in a single thread. The results are identical for any number of threads. The speedup levels off at around four threads; on a targeted RNA-Seq sample with 8 million chimeric reads, the runtime dropped from 202 to 174 seconds when going from one to eight threads. When piping alignments directly from STAR to Arriba, reading the alignments is hidden behind the runtime of STAR, but the steps after reading still benefit from multiple threads. Default: `1`
 
 `-u`
 : Arriba performs marking of duplicates internally based on identical mapping coordinates. When this switch is set, internal marking of duplicates is disabled and Arriba assumes that duplicates have been marked by a preceding program. In this case, Arriba only discards alignments flagged with the `BAM_FDUP` flag. This makes sense when duplicates cannot be reliably identified solely based on their mapping coordinates, e.g. when unique molecular identifiers (UMIs) are used or when independently generated libraries are merged in a single BAM file and the read group must be interrogated to distinguish duplicates from reads that map to the same coordinates by chance. In addition, when this switch is set, duplicate reads are not considered for the calculation of the coverage at fusion breakpoints (columns `coverage1` and `coverage2` in the output file).

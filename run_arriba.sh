@@ -39,8 +39,8 @@ tee Aligned.out.bam |
 
 # call arriba
 "$BASE_DIR/arriba" \
-	-x /dev/stdin \
-	-o fusions.tsv -O fusions.discarded.tsv \
+	-@ "$THREADS" -x /dev/stdin \
+	-o fusions.tsv -O fusions.discarded.tsv -w report.html \
 	-a "$ASSEMBLY_FA" -g "$ANNOTATION_GTF" -b "$BLACKLIST_TSV" -k "$KNOWN_FUSIONS_TSV" -t "$TAGS_TSV" -p "$PROTEIN_DOMAINS_GFF3" \
 #	-d structural_variants_from_WGS.tsv
 

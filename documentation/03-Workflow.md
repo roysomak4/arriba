@@ -30,7 +30,7 @@ In order for STAR to search for chimeric alignments, the parameter `--chimSegmen
 --chimMultimapNmax 50
 ```
 
-Arriba does not care if the BAM files are sorted/indexed or not. For maximum speed, STAR's output should be piped directly to Arriba, such that chimeric reads are extracted while STAR is still running. STAR can be instructed to write alignments to `STDOUT` using the parameters `--outStd BAM_Unsorted` and `--outSAMtype BAM Unsorted`. Furthermore, it is recommended to pipe the alignments in uncompressed format to Arriba (`--outBAMcompression 0`), because BAM compression is not parallelized well in STAR and [becomes a bottleneck when using more than six to eight threads](https://github.com/alexdobin/STAR/issues/351).
+Arriba does not care if the BAM files are sorted/indexed or not. For maximum speed, STAR's output should be piped directly to Arriba, such that chimeric reads are extracted while STAR is still running. STAR can be instructed to write alignments to `STDOUT` using the parameters `--outStd BAM_Unsorted` and `--outSAMtype BAM Unsorted`. Furthermore, it is recommended to pipe the alignments in uncompressed format to Arriba (`--outBAMcompression 0`), because BAM compression is not parallelized well in STAR and [becomes a bottleneck when using more than six to eight threads](https://github.com/alexdobin/STAR/issues/351). Arriba itself can use multiple threads for several of its steps (parameter `-@`); about four threads give most of the speedup, and the results do not depend on the number of threads.
 
 A complete call of STAR in conjunction with Arriba may look like this:
 
@@ -44,8 +44,9 @@ STAR \
 	--chimSegmentMin 10 --chimOutType WithinBAM HardClip --chimJunctionOverhangMin 10 --chimScoreDropMax 30 \
 	--chimScoreJunctionNonGTAG 0 --chimScoreSeparation 1 --chimSegmentReadGapMax 3 --chimMultimapNmax 50 |
 arriba \
+	-@ 4 \
 	-x /dev/stdin \
-	-o fusions.tsv -O fusions.discarded.tsv \
+	-o fusions.tsv -O fusions.discarded.tsv -w report.html \
 	-a /path/to/assembly.fa -g /path/to/annotation.gtf \
 	-b /path/to/blacklist.tsv.gz -k /path/to/known_fusions.tsv.gz -t /path/to/known_fusions.tsv.gz -p /path/to/protein_domains.gff3
 ```

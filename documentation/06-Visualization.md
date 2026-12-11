@@ -1,3 +1,20 @@
+Interactive HTML report
+-----------------------
+
+With the parameter `-w`, Arriba writes a standalone HTML report of the fusions that passed all filters, for example `-w report.html`. The report is a single file that can be opened in any modern web browser; it needs neither a web server nor internet access, so it can be archived or sent along with the results. The data behind the report are written to a JSON file next to it (`report.json`).
+
+The report lists the fusions with their confidence and lets the user filter them by gene. For the selected fusion it shows:
+
+- a genome view (circos plot) of all fusions, with ideograms if a cytoband file is found next to the database files,
+- the transcript structure of both fusion partners and the retained exons, with exon numbers and the number of supporting reads,
+- the retained protein domains (requires `-p`),
+- the supporting reads,
+- the fusion transcript and peptide sequence.
+
+The report has a light and a dark mode (the default follows the operating system). If a file with the RefSeq IDs of the Ensembl transcripts is given (`-r`), the RefSeq IDs are shown next to the transcripts. A report can be regenerated from its JSON file with `arriba -W report.html`, for instance to update it after upgrading Arriba, without running the fusion detection again. See section [Command-line options](07-Command-line-options) for details.
+
+The HTML report is meant for quick review of the results. For publication-quality figures and for reviewing the supporting reads in detail, see the following sections.
+
 Publication-quality figures
 ---------------------------
 

@@ -67,3 +67,7 @@ fusions.discarded.tsv
 
 The file `fusions.discarded.tsv` (as specified by the parameter `-O`) contains all events that Arriba classified as an artifact or that are also observed in healthy tissue. It has the same format as the file `fusions.tsv`. This file may be useful if one suspects that an event should be present, but was erroneously discarded by Arriba.
 
+report.html and report.json
+---------------------------
+
+When the parameter `-w` is given, Arriba writes an interactive HTML report of the fusions in the file `fusions.tsv` and the data behind the report in JSON format to a file with the same name, but with the extension `.json`. The JSON file has four top-level keys: `schemaVersion` (the version of the data format), `meta` (sample name, input files, Arriba version and creation time), `genome` (contigs and cytobands) and `fusions` (one entry per fusion, with the main values of `fusions.tsv`, the supporting reads, and for both fusion partners the transcripts, exons, coverage and protein domains). Further reports can be generated from it with the parameter `-W` without running Arriba again. See section [Visualization](06-Visualization#interactive-html-report) for a description of the report.

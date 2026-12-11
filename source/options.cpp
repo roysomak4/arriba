@@ -273,9 +273,10 @@ void print_usage() {
 	                  "reads is incomplete (denoted as '...'), fill the gaps using the assembly "
 	                  "sequence wherever possible.")
 	     << wrap_help("-@", "Number of threads to use. Threads speed up the decompression of "
-	                  "BAM/CRAM files, the annotation of alignments, the filtering of multi-mapping "
-	                  "reads and mis-mappers, and the writing of the discarded fusions. The results "
-	                  "are identical for any number of threads.")
+	                  "BAM/CRAM files, the annotation of alignments, the filters 'mismatches', "
+	                  "'low_entropy', 'multimappers', 'blacklist' and 'mismappers', and the writing "
+	                  "of the discarded fusions. The speedup levels off at around 4 to 8 threads depending on the CPU architecture. "
+	                  "The results are identical for any number of threads. Default: " + to_string(default_options.threads))
 	     << wrap_help("-h", "Print help and exit.")
 	     << "         Code repository: " << CODE_REPOSITORY << endl
 	     << "    Get help/report bugs: " << HELP_CONTACT << endl
