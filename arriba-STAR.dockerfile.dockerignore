@@ -1,0 +1,7 @@
+# build context for arriba-STAR.dockerfile: only what the Arriba build needs
+*
+!Makefile
+!source/
+!viewer/
+source/*.o
+source/viewer_template.cpp
