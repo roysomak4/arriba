@@ -11,7 +11,7 @@ The report lists the fusions with their confidence and lets the user filter them
 - the supporting reads,
 - the fusion transcript and peptide sequence.
 
-The report has a light and a dark mode (the default follows the operating system). If a file with the RefSeq IDs of the Ensembl transcripts is given (`-r`), the RefSeq IDs are shown next to the transcripts. A report can be regenerated from its JSON file with `arriba -W report.html`, for instance to update it after upgrading Arriba, without running the fusion detection again. See section [Command-line options](07-Command-line-options) for details.
+The report has a light and a dark mode (the default follows the operating system). If a file with the RefSeq IDs of the Ensembl transcripts is given (`-r`), the RefSeq IDs are shown next to the transcripts. A report can be regenerated from its JSON file with `arriba -W report.json -w report.html`, for instance to update it after upgrading Arriba, without running the fusion detection again. See section [Command-line options](07-Command-line-options) for details.
 
 The HTML report is meant for quick review of the results. For publication-quality figures and for reviewing the supporting reads in detail, see the following sections.
 

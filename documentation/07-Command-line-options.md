@@ -11,7 +11,7 @@ arriba [-c Chimeric.out.sam] -x Aligned.out.sam \
        -o fusions.tsv [-O fusions.discarded.tsv] [-w report.html [-r refseq_ids.tsv]] \
        [OPTIONS]
 
-arriba -W report.html   # regenerate the HTML report from report.json
+arriba -W report.json -w report.html   # regenerate the HTML report from report.json
 ```
 
 **Options**
