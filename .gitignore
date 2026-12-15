@@ -22,7 +22,7 @@ core.*
 /_STARtmp/
 /tmp.*.bam
 
-# Python (prototype/fusion_viewer)
+# Python
 __pycache__/
 *.py[cod]
 .venv/
