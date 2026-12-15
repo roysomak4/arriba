@@ -128,7 +128,7 @@ footer { margin-top: 56px; font-size: 0.85rem; color: var(--muted); border-top: 
 <main>
 
 <h1>How Arriba Detects Gene Fusions</h1>
-<p class="lede">A walkthrough of the algorithm in this repository (Arriba v2.5.1), written for a molecular pathologist who knows fusion biology but not the bioinformatics behind it.</p>
+<p class="lede">A walkthrough of the algorithm in this repository (Arriba 2.5.1 plus the changes listed in <a href="#changes">section 15</a>), written for a molecular pathologist who knows fusion biology but not the bioinformatics behind it.</p>
 
 <nav class="toc" aria-label="Contents">
 <strong>Contents</strong>
@@ -147,6 +147,7 @@ footer { margin-top: 56px; font-size: 0.85rem; color: var(--muted); border-top: 
 <li><a href="#reading">How to read a call: a checklist</a></li>
 <li><a href="#glossary">Glossary</a></li>
 <li><a href="#code-map">Where each step lives in the code</a></li>
+<li><a href="#changes">What changed since Arriba 2.5.1</a></li>
 </ol>
 </nav>
 
@@ -216,8 +217,8 @@ Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell"
 <h2 id="pipeline">3. The pipeline at a glance</h2>
 <ol class="pipeline">
   <li><b>Align with STAR (outside Arriba)</b><span>STAR maps reads and marks chimeric ones. Arriba can read STAR's output as it streams, so fusion calling adds only minutes to normal alignment.</span></li>
-  <li><b>Collect suspicious reads</b><span>Pull out split reads, discordant mates, and reads that run across gene boundaries.</span></li>
-  <li><b>Annotate</b><span>Assign each read to genes and exons, work out the library's strandedness, and estimate the fragment size.</span></li>
+  <li><b>Collect suspicious reads</b><span>Pull out split reads, discordant mates, and reads that run across gene boundaries. Re-align clipped reads to look for internal tandem duplications.</span></li>
+  <li><b>Annotate</b><span>Work out the library's strandedness and assign each read to genes and exons.</span></li>
   <li><b>Read-level filters</b><span>Remove individual reads that look like duplicates, mis-alignments, lab artifacts, or normal splicing.</span></li>
   <li><b>Group reads into candidate events</b><span>Reads that agree on the same two breakpoints are pooled into one fusion candidate.</span></li>
   <li><b>Statistical noise model (e-value)</b><span>Ask whether this many supporting reads is more than you would expect by chance for these genes.</span></li>
@@ -232,8 +233,9 @@ Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell"
   <li><strong>Chimeric / supplementary alignments.</strong> STAR found that one read needs two separate genomic locations to explain it. These are the split reads.</li>
   <li><strong>Discordant pairs.</strong> The two mates are not a "proper pair": they sit on different chromosomes, face the wrong way, or are too far apart.</li>
   <li><strong>Reads that cross gene boundaries.</strong> STAR treats any gap shorter than its maximum intron size as a normal intron. A small deletion that joins two neighbouring genes would therefore look like ordinary splicing to STAR. To catch these, Arriba also takes reads whose mates (or whose "intron") connect two <em>different</em> annotated genes, and treats them as possible deletion or read-through fusions.</li>
+  <li><strong>Clipped reads that fit a tandem duplication.</strong> STAR is poor at aligning internal tandem duplications (ITDs): it often just clips the read. Arriba therefore takes each normally aligned read with at least 12 clipped bases and tries to place the clipped part as a duplication of 9–100 bp next to the aligned part. At most 1 mismatch is allowed, and the first 6 bases are exempt because ITDs often contain a few inserted bases. Reads whose clipped part is adapter sequence, or simply matches the reference next to it, are skipped.</li>
 </ul>
-<p>Along the way it counts total mapped reads (used later to adjust for sequencing depth) and builds a <strong>coverage map</strong> of normal reads. That map is later used to judge whether a breakpoint sits in an expressed region and what fraction of the local expression the fusion represents.</p>
+<p>Along the way it counts total mapped reads (used later to adjust for sequencing depth) and builds a <strong>coverage map</strong>. That map (in windows of 20 bp) is later used to judge whether a breakpoint sits in an expressed region and what fraction of the local expression the fusion represents.</p>
 <p>Reads that map equally well to several places (<em>multi-mappers</em>) are kept as alternatives at first and resolved later (see <a href="#event-filters">Step 6</a>).</p>
 
 <!-- ========================================================= -->
@@ -241,20 +243,21 @@ Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell"
 <p>Using the gene annotation file (GTF, e.g. GENCODE), every read is labelled with the gene(s) and exon(s) it touches. Some details matter for interpretation later:</p>
 <ul>
   <li><strong>Intergenic breakpoints</strong> get a placeholder "dummy gene". In the output these appear as the nearest genes with distances, e.g. <code>GENE1(12345),GENE2(6789)</code>. This is how IGH or TCR enhancer-hijacking events next to an oncogene are reported.</li>
-  <li><strong>Strandedness</strong> (whether the library preserves which DNA strand was transcribed) is detected automatically. In a stranded library each read tells you the transcribed strand, which makes orientation calls much more reliable.</li>
-  <li><strong>Fragment size</strong> (mean and spread of the distance between mates) is estimated from the data. Several filters use it as a ruler. If the data are single-end, 200 nt is assumed.</li>
+  <li><strong>Strandedness</strong> (whether the library preserves which DNA strand was transcribed) is detected automatically from 100 spliced split reads: at least 95% must agree, otherwise the library is treated as unstranded. In a stranded library each read tells you the transcribed strand, which makes orientation calls much more reliable.</li>
+  <li><strong>Fragment size</strong> (mean and spread of the gap between mates) is estimated from the split reads that remain after the duplicate and contig filters. Later steps use mean + 3 standard deviations as a ruler, for example to decide how far from a breakpoint a discordant pair may lie. If there are fewer than 10,000 usable split reads, or the data are single-end, 200 nt is assumed.</li>
 </ul>
 
 <!-- ========================================================= -->
 <h2 id="read-filters">6. Step 3: Read-level filters</h2>
-<p>These filters look at <strong>one read or read pair at a time</strong> and remove it if it matches a known artifact pattern. They are grouped below by the kind of mimic they exclude.</p>
+<p>These filters look at <strong>one read or read pair at a time</strong> and remove it if it matches a known artifact pattern. They are grouped below by the kind of mimic they exclude, not by the order in which they run.</p>
+<p>A removed read is marked, not deleted. It no longer counts as support, but it stays attached to its candidate. That is why the <code>filters</code> column can list how many reads each filter removed, and how the ITD rescue in <a href="#event-filters">Step 6</a> can give reads back.</p>
 
 <h3>Lab and library-prep artifacts</h3>
 <div class="table-wrap"><table>
 <thead><tr><th>Filter</th><th>What it removes</th><th>Why it is probably not a fusion</th></tr></thead>
 <tbody>
 <tr><td><code>duplicates</code></td><td>Read pairs with identical start/end coordinates (or reads flagged as duplicates, when UMIs are used).</td><td>PCR copies of one molecule would otherwise inflate the read count.</td></tr>
-<tr><td><code>hairpin</code></td><td>Events where the two breakpoints are closer together than one fragment (mean + 3 standard deviations).</td><td>RNA/cDNA can fold back on itself, and the reverse transcriptase "jumps" across the fold. This creates fake small inversions and duplications.</td></tr>
+<tr><td><code>hairpin</code></td><td>Reads on the same gene or chromosome where the breakpoint of one segment falls inside the stretch covered by the other segment or by the mate.</td><td>RNA/cDNA can fold back on itself, and the reverse transcriptase "jumps" across the fold. This creates fake small inversions and duplications.</td></tr>
 <tr><td><code>small_insert_size</code></td><td>Mate pairs that overlap almost completely (ends within 5 bp) in a duplication-like orientation.</td><td>Very short fragments mimic duplications.</td></tr>
 <tr><td><code>inconsistently_clipped</code></td><td>Pairs where both mates cross the breakpoint but only one is clipped, and the other matches the reference for at least 3 more bases.</td><td>If the sequence beyond the "breakpoint" matches the normal reference in one mate, the clip in the other mate is an error.</td></tr>
 </tbody></table></div>
@@ -263,11 +266,11 @@ Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell"
 <div class="table-wrap"><table>
 <thead><tr><th>Filter</th><th>What it removes</th><th>Why</th></tr></thead>
 <tbody>
-<tr><td><code>homopolymer</code></td><td>Breakpoints next to a run of 6 or more identical bases (e.g. AAAAAA).</td><td>Aligners struggle at homopolymers and often clip there by mistake.</td></tr>
-<tr><td><code>mismatches</code></td><td>Alignments with more mismatches than a 1% sequencing-error model allows (binomial test, p &lt; 0.01).</td><td>The read probably belongs somewhere else.</td></tr>
-<tr><td><code>low_entropy</code></td><td>Reads where one 3-letter "word" makes up 60% or more of the sequence.</td><td>Simple repeats and poly-A tails align almost anywhere.</td></tr>
-<tr><td><code>long_gap</code></td><td>Alignments with a gap of more than 700 kb that leaves only a tiny (&lt;15 nt) segment aligned.</td><td>The aligner forced a very short piece somewhere far away.</td></tr>
-<tr><td><code>uninteresting_contigs</code>, <code>viral_contigs</code>, <code>top_expressed_viral_contigs</code>, <code>low_coverage_viral_contigs</code></td><td>Events involving unplaced scaffolds or decoys, or viral sequences that are not convincingly expressed.</td><td>Assembly gaps and contaminating viral reads, not tumour biology. Viral integrations are kept only for the most highly and evenly expressed viruses.</td></tr>
+<tr><td><code>homopolymer</code></td><td>Split reads with a run of 6 or more identical bases (e.g. AAAAAA) right at the breakpoint, unless the breakpoint is at a splice site.</td><td>Aligners struggle at homopolymers and often clip there by mistake.</td></tr>
+<tr><td><code>mismatches</code></td><td>Alignments with more mismatches than a 1% sequencing-error model allows (binomial test, p &lt; 0.01), or with mismatches in an alignment so short that a random sequence would match the genome just as well. Multi-mapping reads are judged more strictly (2 extra mismatches are added).</td><td>The read probably belongs somewhere else.</td></tr>
+<tr><td><code>low_entropy</code></td><td>Reads where one 3-letter "word" makes up 60% or more of the read or of one of its aligned segments.</td><td>Simple repeats and poly-A tails align almost anywhere.</td></tr>
+<tr><td><code>long_gap</code></td><td>Alignments with a gap of 700 kb or more that has only tiny (15 nt or shorter) aligned segments on both sides.</td><td>The aligner forced a very short piece somewhere far away.</td></tr>
+<tr><td><code>uninteresting_contigs</code>, <code>viral_contigs</code>, <code>top_expressed_viral_contigs</code>, <code>low_coverage_viral_contigs</code></td><td>Events involving unplaced scaffolds or decoys, or viral sequences that are not convincingly expressed.</td><td>Assembly gaps and contaminating viral reads, not tumour biology. Viral integrations are kept only for the 5 most highly expressed viruses, and only if reads cover at least 5% of the viral genome. Viruses with many intergenic integration sites get a more lenient expression cutoff.</td></tr>
 </tbody></table></div>
 
 <h3>Normal transcript biology that looks like a fusion</h3>
@@ -275,28 +278,29 @@ Think of it as a differential diagnosis. STAR hands Arriba every "atypical cell"
 <thead><tr><th>Filter</th><th>What it removes</th><th>Why</th></tr></thead>
 <tbody>
 <tr><td><code>same_gene</code></td><td>Pairs where both mates sit in the same gene in an orientation that ordinary splicing explains.</td><td>That is just a normal (or unannotated) splice isoform.</td></tr>
-<tr><td><code>read_through</code></td><td>Pairs where one mate is in a gene and the other is less than 10 kb past its end, oriented like splicing.</td><td>Transcription often runs a little past the annotated gene end, or uses unannotated terminal exons.</td></tr>
+<tr><td><code>read_through</code></td><td>Pairs where one mate lies within 10 kb of the gene the other mate maps to, oriented like splicing.</td><td>Transcription often runs a little past the annotated gene end, or uses unannotated terminal exons.</td></tr>
 </tbody></table></div>
 
 <!-- ========================================================= -->
 <h2 id="group">7. Step 4: Grouping reads into fusion candidates</h2>
-<p>Now the surviving reads are pooled into <strong>events</strong>. An event is defined by six things:</p>
+<p>Now the reads are pooled into <strong>events</strong>. Reads removed in Step 3 also form events, but only surviving reads count as support. An event with no surviving read starts out as discarded. An event is defined by six things:</p>
 <ul>
   <li>Gene 1 and Gene 2</li>
   <li>Breakpoint 1 and Breakpoint 2 (exact genomic coordinates)</li>
-  <li>Direction 1 and Direction 2: which side of each breakpoint is retained in the fusion (upstream or downstream)</li>
+  <li>Direction 1 and Direction 2: on which side of each breakpoint the partner is attached. <code>downstream</code> means the partner joins at higher coordinates, so the part below the breakpoint is retained; <code>upstream</code> is the reverse.</li>
 </ul>
-<p>Split reads define the precise breakpoints. Each discordant pair is then attached to every event of the same gene pair and orientation for which it lies on the correct side of the junction and within about one fragment length of it.</p>
+<p>Split reads define the precise breakpoints. Each discordant pair is then attached to every event of the same gene pair and orientation for which it lies on the correct side of the junction (overlapping it by at most 2 bp). Between two separate genes the distance to the junction does not matter, because introns can lie in between. Within one gene, or where the genes overlap, the pair must lie within about one fragment length of both breakpoints.</p>
+<p>If an event collects more than 300 reads of one kind, further reads are ignored to save time (<code>-U</code>). For very strong fusions the reported counts are therefore a minimum.</p>
 
-<p>For each event, Arriba then works out three properties that matter clinically:</p>
+<p>For each event, Arriba then works out four properties that matter clinically:</p>
 <div class="grid2">
   <div class="card">
     <h4>Which strand is transcribed</h4>
-    <p>From the library strandedness and from the splice motifs (GT…AG) in the reads, Arriba votes on which strand each partner is transcribed from. If this disagrees with the gene's own strand, the fusion involves <em>antisense</em> transcription.</p>
+    <p>From the library strandedness, or from reads whose introns or clipped ends match annotated splice sites, Arriba votes on which strand each partner is transcribed from. If this disagrees with the gene's own strand, the fusion involves <em>antisense</em> transcription.</p>
   </div>
   <div class="card">
     <h4>Is the breakpoint at a splice site?</h4>
-    <p>A breakpoint is called <code>splice-site</code> when it falls exactly on an annotated exon boundary of the correctly transcribed strand. Most real driver fusions join intron to intron in the DNA, so after splicing the RNA junction lands precisely on exon boundaries.</p>
+    <p>A breakpoint is called <code>splice-site</code> when it falls on an annotated exon boundary (within 2 bp) and that gene is transcribed from its own strand. This needs split reads: events with only discordant mates never count as spliced. The outer ends of a transcript normally do not count either. Most real driver fusions join intron to intron in the DNA, so after splicing the RNA junction lands precisely on exon boundaries.</p>
   </div>
   <div class="card">
     <h4>Which gene is 5′?</h4>
@@ -321,22 +325,22 @@ A genomic translocation almost always breaks DNA inside an intron, because intro
 <div class="table-wrap"><table>
 <thead><tr><th>Ingredient</th><th>Effect on the e-value</th><th>Intuition</th></tr></thead>
 <tbody>
-<tr><td>Number of different fusion partners a gene has (per 10 kb of exonic length)</td><td>More partners → higher (worse)</td><td>A gene that seems to fuse with everything is a background-noise gene.</td></tr>
-<tr><td>Number of supporting reads</td><td>More reads → sharply lower (better), following a power law fitted on several hundred tumour RNA-seq samples</td><td>Chance events rarely gather many reads.</td></tr>
-<tr><td>Sequencing depth (per 20 million mapped reads)</td><td>Deeper sequencing → higher for low-support events</td><td>The more reads you sequence, the more chance 2–4 noisy reads line up.</td></tr>
-<tr><td>Breakpoint location: splice site vs exon vs intron vs mixed</td><td>Splice-site events are favoured. The weights are calibrated on each sample's own mix of locations.</td><td>See the splice-site callout above.</td></tr>
-<tr><td>Intragenic events (both ends in one gene)</td><td>Separate model. Very short spliced distances (&lt;1 kb) are penalised heavily, and the whole sample is penalised if it has an unusually high intragenic-to-intergenic ratio.</td><td>Most intragenic "events" are hairpins, circular RNAs, or template switching.</td></tr>
-<tr><td>Nearby events on the same chromosome (&lt;400 kb) and read-through events</td><td>Penalised. Read-throughs get an extra penalty if more than a quarter of the sample's fusion genes are involved in read-throughs.</td><td>Neighbouring genes produce chimeric transcripts without any DNA change.</td></tr>
+<tr><td>Number of different fusion partners a gene has (per 10 kb of exonic length)</td><td>More partners → higher (worse). The noisier of the two genes counts.</td><td>A gene that seems to fuse with everything is a background-noise gene.</td></tr>
+<tr><td>Number of supporting reads</td><td>More reads → sharply lower (better), following a power law fitted on several hundred tumour RNA-seq samples. Between two genes, going from 2 to 10 reads lowers the e-value about 90-fold.</td><td>Chance events rarely gather many reads.</td></tr>
+<tr><td>Sequencing depth (per 20 million mapped reads)</td><td>Deeper sequencing → proportionally higher for events with 2 reads or fewer. From 3 reads on, depth has practically no effect.</td><td>The more reads you sequence, the more chance a couple of noisy reads line up.</td></tr>
+<tr><td>Breakpoint location: splice site vs exon vs intron vs mixed</td><td>Events with at least one breakpoint at a splice site are favoured. The weights are calibrated on each sample's own mix of locations.</td><td>See the splice-site callout above.</td></tr>
+<tr><td>Intragenic events (both ends in one gene)</td><td>Separate model. Short distances after splicing (&lt;1 kb, and especially &lt;400 bp) are penalised heavily. Duplications or inversions are penalised if they are the more common type in the sample. All intragenic events are penalised if the sample has an unusually high intragenic-to-intergenic ratio.</td><td>Most intragenic "events" are hairpins, circular RNAs, or template switching.</td></tr>
+<tr><td>Nearby events on the same chromosome (&lt;400 kb) and read-through events</td><td>Penalised more the closer the breakpoints are. Read-throughs get an extra penalty if more than a quarter of the sample's fusion genes are involved in read-throughs.</td><td>Neighbouring genes produce chimeric transcripts without any DNA change.</td></tr>
 </tbody></table></div>
 
 <div class="callout caution">
 <strong>Practical consequence</strong>
-Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 (<code>min_support</code>). A 3-read event can pass in a quiet gene, while a 15-read event in a highly expressed, noisy gene can fail. The <code>filters</code> column of the discarded-fusions file shows <code>relative_support</code> when this is the reason.
+Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 (<code>min_support</code>). A 3-read event can pass in a quiet gene, while a 15-read event in a highly expressed, noisy gene can fail. The <code>filters</code> column of the discarded-fusions file shows <code>relative_support</code> when this is the reason. The same applies to a well-supported fusion that shares a splice site with many artifacts: 13 reads can be too few if one partner is noisy enough.
 </div>
 
 <!-- ========================================================= -->
 <h2 id="event-filters">9. Step 6: Event-level filters and "rescues"</h2>
-<p>These steps judge a whole candidate event using all its reads together. They run in a deliberate order: <span class="tag filter">filter</span> steps remove events and <span class="tag rescue">rescue</span> steps bring back events with compelling biology. A rescued event can still be removed by a later filter.</p>
+<p>These steps judge a whole candidate event using all its reads together. They run in a deliberate order: <span class="tag filter">filter</span> steps remove events and <span class="tag rescue">rescue</span> steps bring back events with compelling biology. A rescued event can still be removed by a later filter. In this section, "read-through" means any event that looks like a deletion of less than 400 kb, because the RNA alone cannot tell the two apart.</p>
 
 <figure>
 <svg viewBox="0 0 720 210" role="img" aria-label="Flow of filter and rescue steps">
@@ -382,66 +386,76 @@ Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 
 <div class="table-wrap"><table>
 <thead><tr><th>#</th><th>Step</th><th>Type</th><th>Plain-language description</th></tr></thead>
 <tbody>
-<tr><td>1</td><td><code>merge_adjacent</code></td><td><span class="tag filter">tidy</span></td><td>Breakpoints within 5 bp of each other are merged into the best-supported one. The aligner sometimes places the same junction a few bases differently.</td></tr>
-<tr><td>2</td><td><code>multimappers</code></td><td><span class="tag filter">tidy</span></td><td>Each read that maps to several places is assigned to one location: the best alignment score, or else the event with the most support.</td></tr>
-<tr><td>3</td><td><code>non_coding_neighbors</code></td><td><span class="tag filter">filter</span></td><td>"Deletions" between two neighbouring non-coding or poorly annotated genes, which are often really one gene annotated as two.</td></tr>
-<tr><td>4</td><td><code>intragenic_exonic</code></td><td><span class="tag filter">filter</span></td><td>Intragenic events with both breakpoints inside exons when exons make up less than a third of the region between them. True DNA breaks would more likely fall in introns.</td></tr>
-<tr><td>5</td><td><code>min_support</code></td><td><span class="tag filter">filter</span></td><td>Fewer than 2 supporting reads.</td></tr>
-<tr><td>6</td><td><code>relative_support</code></td><td><span class="tag filter">filter</span></td><td>E-value of 0.3 or more (see <a href="#stats">Step 5</a>).</td></tr>
-<tr><td>7</td><td><code>internal_tandem_duplication</code></td><td><span class="tag rescue">rescue</span></td><td>Brings back ITDs up to 100 bp (e.g. <em>FLT3</em>-ITD, <em>BCOR</em>-ITD) with at least 10 reads and at least 7% of local coverage. These are otherwise removed as "both breakpoints in one exon".</td></tr>
-<tr><td>8</td><td><code>intronic</code></td><td><span class="tag filter">filter</span></td><td>No supporting read touches an exon (both ends intronic or intergenic).</td></tr>
-<tr><td>9</td><td><code>known_fusions</code></td><td><span class="tag rescue">rescue</span></td><td>Recurrent fusions from a supplied list (e.g. <em>BCR::ABL1</em>, <em>EML4::ALK</em>) come back if they failed only on read count and show no artifact features.</td></tr>
-<tr><td>10</td><td><code>in_vitro</code></td><td><span class="tag filter">filter</span></td><td>Events involving the top 0.2% most expressed genes (hemoglobins, collagens, etc.) with an unbalanced split-read vs. discordant-mate ratio or many mid-exon breakpoints. These are template-switching artifacts from library prep.</td></tr>
-<tr><td>11</td><td><code>spliced</code></td><td><span class="tag rescue">rescue</span></td><td>Low-support events come back if <em>both</em> breakpoints are at splice sites and another event links the same two genes.</td></tr>
-<tr><td>12</td><td><code>select_best</code></td><td><span class="tag filter">tidy</span></td><td>When several breakpoints link the same gene pair, keep the most credible one (split reads in both genes preferred, then most reads). Alternative isoforms are added back at the very end.</td></tr>
-<tr><td>13</td><td><code>marginal_read_through</code></td><td><span class="tag filter">filter</span></td><td>Read-through-like events whose breakpoints sit at the very ends of the genes (last exon of gene A joined to first exon of gene B). This is the classic normal read-through pattern. Real focal deletions tend to remove more of each gene.</td></tr>
-<tr><td>14</td><td><code>many_spliced</code></td><td><span class="tag rescue">rescue</span></td><td>If 4 or more spliced events connect the same gene pair, all of them come back. A rearrangement often makes several low-level splice isoforms.</td></tr>
+<tr><td>1</td><td><code>merge_adjacent</code></td><td><span class="tag filter">tidy</span></td><td>Breakpoints within 5 bp of each other are merged into the best-supported one. The aligner sometimes places the same junction a few bases differently. Both breakpoints must be shifted by the same amount; for ITDs it is enough that they are close.</td></tr>
+<tr><td>2</td><td><code>multimappers</code></td><td><span class="tag filter">tidy</span></td><td>Each read that maps to several places is assigned to one location: the one with the best alignment score or, if scores tie, the one whose event has the most support. The e-values are calculated right after this step.</td></tr>
+<tr><td>3</td><td><code>non_coding_neighbors</code></td><td><span class="tag filter">filter</span></td><td>Read-through events between two genes that are both non-coding or intergenic, which are often really one gene annotated as two.</td></tr>
+<tr><td>4</td><td><code>intragenic_exonic</code></td><td><span class="tag filter">filter</span></td><td>Intragenic events with both breakpoints inside exons when exons make up less than a third of the region between them, because true DNA breaks would more likely fall in introns. Also removed: events with no intron between the breakpoints, the most common false positive. Events with both breakpoints at splice sites are spared.</td></tr>
+<tr><td>5</td><td><code>min_support</code></td><td><span class="tag filter">filter</span></td><td>Fewer than 2 supporting reads. Where the two genes overlap, 2 split reads are required.</td></tr>
+<tr><td>6</td><td><code>relative_support</code></td><td><span class="tag filter">filter</span></td><td>E-value of 0.3 or more (see <a href="#stats">Step 5</a>), or an intragenic event without any split read.</td></tr>
+<tr><td>7</td><td><code>internal_tandem_duplication</code></td><td><span class="tag rescue">rescue</span></td><td>Brings back ITDs shorter than 100 bp (e.g. <em>FLT3</em>-ITD, <em>BCOR</em>-ITD). Both breakpoints must lie in the same coding exon (up to 7 bp into the intron is tolerated), with at least 10 split reads that make up more than 7% of local coverage. Reads removed as <code>hairpin</code>, <code>inconsistently_clipped</code> or <code>mismatches</code> are counted again here, because ITD reads look like all three.</td></tr>
+<tr><td>8</td><td><code>intronic</code></td><td><span class="tag filter">filter</span></td><td>No supporting read touches an exon (both ends intronic or intergenic). Viral events are exempt.</td></tr>
+<tr><td>9</td><td><code>known_fusions</code></td><td><span class="tag rescue">rescue</span></td><td>Recurrent fusions from a supplied list (e.g. <em>BCR::ABL1</em>, <em>EML4::ALK</em>) come back if the only reason for removal was <code>min_support</code> or <code>relative_support</code>. The 5′ and 3′ genes must be in the listed order. At least 2 reads are needed. A single read is enough only if the list gives both exact breakpoints, or if both breakpoints are at splice sites, far apart, and in weakly covered regions.</td></tr>
+<tr><td>10</td><td><code>in_vitro</code></td><td><span class="tag filter">filter</span></td><td>Template-switching artifacts from library prep. An event is removed if the genes are among the top 0.2% by number of chimeric reads (hemoglobins, collagens, etc.), there are almost no split reads (usually 2 or fewer), <em>and</em> something else points to an artifact: mid-exon breakpoints, more than 8 mid-exon breakpoints between the two genes, extreme expression, or a single read.</td></tr>
+<tr><td>11</td><td><code>spliced</code></td><td><span class="tag rescue">rescue</span></td><td>Low-support events between two genes come back if <em>both</em> breakpoints are at splice sites and the gene pair has at least 2 credible reads in total, adding up all its events in the same or the reciprocal orientation. Read-throughs are not rescued. If 200 or more events would come back, the number of reads required is raised.</td></tr>
+<tr><td>12</td><td><code>select_best</code></td><td><span class="tag filter">tidy</span></td><td>When several breakpoints link the same gene pair in the same orientation, keep the most credible one (split reads in both genes preferred, then most reads). Alternative isoforms are added back at the very end.</td></tr>
+<tr><td>13</td><td><code>marginal_read_through</code></td><td><span class="tag filter">filter</span></td><td>Read-through events whose breakpoint sits in the outermost 1% of the gene, i.e. at the end of gene A or the start of gene B, unless the reads make up at least 7% of local coverage. This is the classic normal read-through pattern. Real focal deletions tend to remove more of each gene.</td></tr>
+<tr><td>14</td><td><code>many_spliced</code></td><td><span class="tag rescue">rescue</span></td><td>If a gene pair is connected by 4 or more different events with at least one breakpoint at a splice site, all such events removed for low support come back. A rearrangement often makes several low-level splice isoforms. Read-throughs are excluded.</td></tr>
 <tr><td>15</td><td><code>no_genomic_support</code></td><td><span class="tag filter">filter</span></td><td><em>Optional.</em> Removes low-confidence events not confirmed by DNA structural variant calls, when such a file is supplied.</td></tr>
-<tr><td>16</td><td><code>blacklist</code></td><td><span class="tag filter">filter</span></td><td>Breakpoints in a curated list of events seen in normal tissue (GTEx and others): recurrent read-throughs, circular RNAs, alignment hotspots.</td></tr>
-<tr><td>17</td><td><code>short_anchor</code></td><td><span class="tag filter">filter</span></td><td>The combined sequence aligned in one partner is 23 bp or less. The partner is then supported only by short, unreliable fragments.</td></tr>
-<tr><td>18</td><td><code>end_to_end</code></td><td><span class="tag filter">filter</span></td><td>Events that keep only the 3′ ends of both genes (so no promoter), unless support is strong.</td></tr>
-<tr><td>19</td><td><code>no_coverage</code></td><td><span class="tag filter">filter</span></td><td>For intronic, intragenic, or read-through breakpoints: no normal reads nearby at all, which suggests a mis-alignment into a silent region.</td></tr>
-<tr><td>20</td><td><code>homologs</code></td><td><span class="tag filter">filter</span></td><td>The two partner genes share more than 30% of their 16-base sequence "words". Reads from one gene can mis-map to its paralog.</td></tr>
+<tr><td>16</td><td><code>blacklist</code></td><td><span class="tag filter">filter</span></td><td>Breakpoints in a curated list of events seen in normal tissue (GTEx and others): recurrent read-throughs, circular RNAs, alignment hotspots. Some entries remove every event at a breakpoint. Others apply only under a condition, such as low support. See <a href="#changes">section 15</a> for how the list treats known fusions.</td></tr>
+<tr><td>17</td><td><code>short_anchor</code></td><td><span class="tag filter">filter</span></td><td>In one of the partners, all reads together reach less than 23 bp away from the breakpoint. The partner is then supported only by short, unreliable fragments. Events with both breakpoints at splice sites are spared.</td></tr>
+<tr><td>18</td><td><code>end_to_end</code></td><td><span class="tag filter">filter</span></td><td>Events that keep only the 3′ ends of both genes (so no promoter) and have only one kind of evidence. Spared are events with a breakpoint at a splice site, and distant events with 10 or more discordant pairs, as seen in IG and TCR translocations.</td></tr>
+<tr><td>19</td><td><code>no_coverage</code></td><td><span class="tag filter">filter</span></td><td>No normal reads within about 200 bp of a breakpoint, which suggests a mis-alignment into a silent region. Only events with weak evidence are checked: read-throughs without two splice sites, and other events that have only one kind of evidence and no splice site.</td></tr>
+<tr><td>20</td><td><code>homologs</code></td><td><span class="tag filter">filter</span></td><td>The two partner genes share 30% or more of their 16-base sequence "words". Reads from one gene can mis-map to its paralog. The filter also catches a fusion that is reported twice, once with the real partner and once with a paralog or pseudogene of it: only the better-supported one is kept.</td></tr>
 <tr><td>21</td><td><code>mismappers</code></td><td><span class="tag filter">filter</span></td><td>Arriba realigns every supporting read more permissively. If 80% or more can be explained by a single gene (e.g. a clipped SNP or error cluster), the event is removed.</td></tr>
-<tr><td>22</td><td><code>genomic_support</code></td><td><span class="tag rescue">rescue</span></td><td><em>Optional.</em> Events backed by a DNA structural variant call within 100 kb and in the same orientation come back.</td></tr>
-<tr><td>23</td><td><code>isoforms</code></td><td><span class="tag rescue">rescue</span></td><td>For fusions that passed everything, additional breakpoint isoforms of the same gene pair are added back.</td></tr>
+<tr><td>22</td><td><code>genomic_support</code></td><td><span class="tag rescue">rescue</span></td><td><em>Optional.</em> Events backed by a DNA structural variant call in the same orientation come back. The DNA breakpoint may lie anywhere between the RNA breakpoint and 100 kb beyond the end of the gene. Events removed by the blacklist or with fewer than 2 reads stay discarded.</td></tr>
+<tr><td>23</td><td><code>select_best</code></td><td><span class="tag filter">tidy</span></td><td>Runs a second time, because the rescues may have brought back several breakpoints of one gene pair.</td></tr>
+<tr><td>24</td><td><code>isoforms</code></td><td><span class="tag rescue">rescue</span></td><td>For fusions that passed everything, other breakpoints of the same gene pair and orientation are added back if both are at splice sites. Blacklisted breakpoints and intragenic events are not.</td></tr>
 </tbody></table></div>
 
 <!-- ========================================================= -->
 <h2 id="confidence">10. Step 7: Confidence scoring</h2>
 <p>Each reported event gets <span class="tag high">high</span>, <span class="tag med">medium</span>, or <span class="tag low">low</span> confidence. The score reflects three things: how likely the transcript is aberrant (not seen in normal tissue), how likely it reflects a DNA rearrangement, and how likely it is not an artifact. <strong>It does not reflect oncogenic relevance.</strong> A passenger fusion in a shattered genome can be high confidence. A true tumour-suppressor-inactivating fusion is often low confidence because it is weakly expressed.</p>
 
+<p>Every event that passed the filters starts at <span class="tag high">high</span>. The following rules are then applied from top to bottom, so a later rule can change the result of an earlier one:</p>
+
 <div class="table-wrap"><table>
-<thead><tr><th>Situation</th><th>Default confidence</th><th>Can move up if…</th></tr></thead>
+<thead><tr><th>#</th><th>Situation</th><th>Effect on confidence</th></tr></thead>
 <tbody>
-<tr><td>Event passed all filters, between distinct, non-neighbouring genes</td><td><span class="tag high">high</span></td><td>—</td></tr>
-<tr><td>E-value above 0.3 or fewer than 2 reads (e.g. present only because of a rescue)</td><td><span class="tag low">low</span></td><td>—</td></tr>
-<tr><td>Read-through / deletion between neighbouring genes</td><td><span class="tag low">low</span></td><td>≥10 reads with two kinds of evidence → <span class="tag med">medium</span>; additionally ≥10 split reads and &gt;7% of local coverage → <span class="tag high">high</span>. Other deletions in the same region → <span class="tag med">medium</span>.</td></tr>
-<tr><td>Intragenic event (both ends in one gene)</td><td><span class="tag low">low</span></td><td>Split reads with both breakpoints intronic → <span class="tag med">medium</span>/<span class="tag high">high</span>. Rescued ITDs with strong support are also raised.</td></tr>
-<tr><td>Discarded by any filter</td><td><span class="tag low">low</span> (in discarded file)</td><td>—</td></tr>
+<tr><td>1</td><td><strong>Poor support:</strong> e-value above 0.3 or fewer than 2 reads (the event is only there because of a rescue)</td><td>Set to <span class="tag low">low</span></td></tr>
+<tr><td>2</td><td><strong>Read-through</strong> or small deletion (&lt;400 kb)</td><td><span class="tag low">low</span>. With 10 or more reads of at least two kinds → <span class="tag med">medium</span>, and if there are also 10 or more split reads and more than 7% of local coverage → <span class="tag high">high</span>. Another deletion in the same region that involves one of the genes → <span class="tag med">medium</span>.</td></tr>
+<tr><td>3</td><td><strong>Intragenic event</strong> (both ends in one gene, or in overlapping genes)</td><td><span class="tag low">low</span>. With split reads and at least one intronic breakpoint → <span class="tag med">medium</span>, or <span class="tag high">high</span> if there are split reads on both sides (more than 3 per side if only one breakpoint is intronic).</td></tr>
+<tr><td>4</td><td><strong>Strong ITD:</strong> shorter than 100 bp, split reads on both sides and at least 10 in total, more than 15% of local coverage</td><td>Raised from <span class="tag low">low</span> to <span class="tag med">medium</span></td></tr>
+<tr><td>5</td><td>Both breakpoints at splice sites <strong>and</strong> another event with two splice sites links the same two genes (not for read-throughs)</td><td>One level up</td></tr>
+<tr><td>6</td><td>Two different genes, but neither breakpoint is at a splice site</td><td>One level down</td></tr>
+<tr><td>7</td><td><strong>Excellent support:</strong> more than 20 split reads on each side and more than 60 reads in total</td><td>Set to <span class="tag high">high</span></td></tr>
+<tr><td>8</td><td>Only one kind of evidence, or more than 20 times as many discordant mates as split reads</td><td>One level down</td></tr>
+<tr><td>9</td><td>If rule 8 does not apply: e-value above 0.2, or reads make up less than 1% of local coverage</td><td>At most <span class="tag med">medium</span></td></tr>
+<tr><td>10</td><td>A DNA structural variant call supports the event (optional input)</td><td>One level up, in most cases</td></tr>
 </tbody></table></div>
+
+<p>Events discarded by any filter always have <span class="tag low">low</span> confidence in the discarded file. The share of local coverage in these rules includes duplicate reads, so it cannot be recalculated exactly from the read counts in the output.</p>
 
 <p>According to the authors' documentation, about two thirds of high-confidence calls, one third of medium, and 5–10% of low-confidence calls are confirmed by a matching DNA rearrangement. That is a lower bound, since some true aberrant transcripts have no simple DNA correlate.</p>
 
 <!-- ========================================================= -->
 <h2 id="report">11. Step 8: What the report tells you</h2>
-<p>Each row of <code>fusions.tsv</code> describes one event. The 5′ partner is always listed first. The key columns, in clinical terms:</p>
+<p>Each row of <code>fusions.tsv</code> describes one event. The 5′ partner is listed first; if it cannot be determined, the order has no meaning. The key columns, in clinical terms:</p>
 <div class="table-wrap"><table>
 <thead><tr><th>Column</th><th>Meaning</th></tr></thead>
 <tbody>
 <tr><td><code>gene1</code> / <code>gene2</code></td><td>5′ and 3′ partner. Intergenic sides show the flanking genes with distances.</td></tr>
 <tr><td><code>strand1(gene/fusion)</code></td><td>Gene's annotated strand / strand actually transcribed in the fusion. If they differ, the fusion uses antisense sequence, which is common in inactivating events and rare in activating ones.</td></tr>
-<tr><td><code>breakpoint1/2</code></td><td>Genomic coordinates of the junction (1-based).</td></tr>
-<tr><td><code>site1/2</code></td><td><code>splice-site</code>, <code>CDS</code>, <code>5'UTR</code>, <code>3'UTR</code>, <code>exon</code>, <code>intron</code>, or <code>intergenic</code>. Activating fusions usually show <code>splice-site</code> on both sides.</td></tr>
-<tr><td><code>type</code></td><td>Inferred DNA event: <code>translocation</code>, <code>deletion/read-through</code>, <code>inversion</code>, <code>duplication</code>, <code>duplication/ITD</code>, or <code>duplication/non-canonical_splicing</code> (possible circular RNA). Suffixes <code>5'-5'</code>/<code>3'-3'</code> mean head-to-head or tail-to-tail joins.</td></tr>
+<tr><td><code>breakpoint1/2</code></td><td>Genomic coordinates of the junction (1-based). Without split reads, this is the position of the closest discordant mate, not the exact junction.</td></tr>
+<tr><td><code>site1/2</code></td><td><code>CDS</code>, <code>5'UTR</code>, <code>3'UTR</code>, <code>UTR</code>, <code>exon</code>, <code>intron</code>, or <code>intergenic</code>. If the breakpoint is at an exon boundary, <code>/splice-site</code> is appended, e.g. <code>CDS/splice-site</code>. Activating fusions usually show <code>splice-site</code> on both sides.</td></tr>
+<tr><td><code>type</code></td><td>Inferred DNA event: <code>translocation</code>, <code>deletion</code>, <code>deletion/read-through</code> (&lt;400 kb), <code>inversion</code>, <code>duplication</code>, <code>duplication/ITD</code>, or <code>duplication/non-canonical_splicing</code> (possible circular RNA). Suffixes <code>5'-5'</code>/<code>3'-3'</code> mean head-to-head or tail-to-tail joins.</td></tr>
 <tr><td><code>split_reads1/2</code>, <code>discordant_mates</code></td><td>Supporting evidence, as described in <a href="#evidence">section 2</a>.</td></tr>
-<tr><td><code>coverage1/2</code></td><td>Normal reads at each breakpoint, used to judge the fusion's share of expression.</td></tr>
+<tr><td><code>coverage1/2</code></td><td>Fragments next to each breakpoint, on the side retained in the fusion. Used to judge the fusion's share of expression. Duplicates are included here but not in the read counts.</td></tr>
 <tr><td><code>confidence</code></td><td>high / medium / low (see <a href="#confidence">Step 7</a>).</td></tr>
-<tr><td><code>reading_frame</code></td><td><code>in-frame</code>, <code>out-of-frame</code>, or <code>stop-codon</code> (a stop codon before the junction). Determined by stitching the annotated transcripts together and translating across the junction.</td></tr>
+<tr><td><code>reading_frame</code></td><td><code>in-frame</code>, <code>out-of-frame</code>, <code>stop-codon</code> (a stop codon before the junction), or a dot if it cannot be predicted. Determined by assembling the fusion transcript from the supporting reads and translating it across the junction. If several annotated transcripts fit, Arriba reports an in-frame combination if there is one.</td></tr>
 <tr><td><code>tags</code></td><td>Matches to a user-supplied list (e.g. known oncogenic fusions).</td></tr>
 <tr><td><code>retained_protein_domains</code></td><td>Domains kept from each partner (e.g. "Protein tyrosine kinase(100%)"). Essential for judging whether a kinase fusion is functional.</td></tr>
 <tr><td><code>fusion_transcript</code> / <code>peptide_sequence</code></td><td>Predicted junction sequence (useful for designing RT-PCR primers) and translated protein around the junction.</td></tr>
-<tr><td><code>filters</code></td><td>Which filters removed some of the reads (or, in the discarded file, the whole event).</td></tr>
+<tr><td><code>filters</code></td><td>Which filters removed some of the reads, with the number of reads in parentheses. In the discarded file, the filter that removed the whole event is listed as well.</td></tr>
 </tbody></table></div>
 
 <!-- ========================================================= -->
@@ -453,7 +467,7 @@ Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 
   <li><strong>Strand and frame.</strong> For a presumed activating (gain-of-function) fusion, the gene and fusion strands should match, <code>reading_frame</code> should be <code>in-frame</code>, and essential domains (e.g. kinase) should be in <code>retained_protein_domains</code>.</li>
   <li><strong>Type warnings.</strong> <code>deletion/read-through</code> and <code>duplication/non-canonical_splicing</code> are flagged because normal tissue makes them often. Look for corroborating evidence: high expression, a DNA deletion or copy-number change, or several events in the region.</li>
   <li><strong>Inactivating fusions</strong> (<em>NF1</em>, <em>PTEN</em>, <em>TP53</em>, <em>RB1</em>…) need not be in frame, can involve antisense or intergenic partners, and are often low confidence because they are weakly expressed.</li>
-  <li><strong>Expected fusion missing?</strong> Look in the discarded-fusions file. The <code>filters</code> column tells you why it was removed. You can also supply a known-fusions list so that recurrent events get more sensitive treatment.</li>
+  <li><strong>Expected fusion missing?</strong> Look in the discarded-fusions file. The <code>filters</code> column tells you why it was removed. Transcript sequence, peptide sequence and reading frame are left empty there unless <code>-X</code> is set. You can also supply a known-fusions list so that recurrent events get more sensitive treatment.</li>
 </ul>
 
 <!-- ========================================================= -->
@@ -465,6 +479,7 @@ Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 
   <dt>Chimeric / supplementary alignment</dt><dd>A read that needs two non-adjacent genome locations to be explained. The second location is the "supplementary" part.</dd>
   <dt>Clipping</dt><dd>When the aligner leaves the end of a read unaligned because it does not match. A clipped end at a fusion junction is the part belonging to the partner gene.</dd>
   <dt>Anchor</dt><dd>The longer, more reliably aligned part of a split read.</dd>
+  <dt>ITD (internal tandem duplication)</dt><dd>A short stretch of an exon that is repeated directly after itself, as in <em>FLT3</em>-ITD.</dd>
   <dt>Multi-mapper</dt><dd>A read that aligns equally well to several places (repeats, paralogs).</dd>
   <dt>PCR duplicate</dt><dd>Copies of the same original molecule made during library amplification. They must not be counted as independent evidence.</dd>
   <dt>Stranded library</dt><dd>A protocol that preserves which DNA strand the RNA came from, so reads reveal the transcribed strand.</dd>
@@ -481,20 +496,37 @@ Arriba does <em>not</em> use a fixed minimum read count apart from a floor of 2 
 <thead><tr><th>Step</th><th>Source file(s)</th></tr></thead>
 <tbody>
 <tr><td>Overall order of operations</td><td><code>source/arriba.cpp</code></td></tr>
-<tr><td>Extracting split reads, discordant mates, gene-crossing reads; coverage</td><td><code>source/read_chimeric_alignments.cpp</code></td></tr>
+<tr><td>Extracting split reads, discordant mates, gene-crossing reads and ITD reads</td><td><code>source/read_chimeric_alignments.cpp</code></td></tr>
 <tr><td>Gene/exon annotation, splice-site checks</td><td><code>source/annotation.cpp</code></td></tr>
-<tr><td>Strandedness and fragment-size estimation</td><td><code>source/read_stats.cpp</code></td></tr>
+<tr><td>Strandedness, fragment size, and coverage</td><td><code>source/read_stats.cpp</code></td></tr>
 <tr><td>Grouping into events; strand, splice-site and 5′-gene prediction</td><td><code>source/fusions.cpp</code></td></tr>
 <tr><td>E-value noise model</td><td><code>source/filter_relative_support.cpp</code></td></tr>
 <tr><td>Individual filters and rescues</td><td><code>source/filter_*.cpp</code>, <code>source/recover_*.cpp</code>, <code>source/merge_adjacent_fusions.cpp</code>, <code>source/select_best.cpp</code></td></tr>
 <tr><td>Confidence scoring</td><td><code>source/filter_genomic_support.cpp</code> (<code>assign_confidence</code>)</td></tr>
 <tr><td>Fusion type, breakpoint site, reading frame, transcript/peptide sequence, output</td><td><code>source/output_fusions.cpp</code></td></tr>
 <tr><td>Protein domains, tags</td><td><code>source/annotate_protein_domains.cpp</code>, <code>source/annotate_tags.cpp</code></td></tr>
-<tr><td>Default thresholds (all adjustable on the command line)</td><td><code>source/options.cpp</code></td></tr>
+<tr><td>Interactive HTML report</td><td><code>source/output_viewer.cpp</code>, <code>viewer/fusion_viewer.html</code></td></tr>
+<tr><td>Default thresholds that can be changed on the command line</td><td><code>source/options.cpp</code></td></tr>
 </tbody></table></div>
 
+<!-- ========================================================= -->
+<h2 id="changes">15. What changed since Arriba 2.5.1</h2>
+<p>The order of the steps and all default thresholds are the same as in release 2.5.1. These changes can affect which fusions are reported or what is reported about them:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Change</th><th>Arriba 2.5.1</th><th>This version</th></tr></thead>
+<tbody>
+<tr><td>Known fusions and the <code>blacklist</code></td><td>The blacklist keyword <code>filter_spliced</code> is meant to block the <code>spliced</code> rescue at noisy splice sites. It also removed fusions that the <code>known_fusions</code> step had just brought back.</td><td><code>filter_spliced</code> entries no longer apply to fusions rescued by <code>known_fusions</code>. All other blacklist entries still do. This matters for known fusions with a noisy splice site, for example in <em>CD74</em>, <em>NPM1</em> or <em>EWSR1</em>.</td></tr>
+<tr><td><code>homologs</code></td><td>When a fusion was reported with both a gene and its paralog, the outcome could depend on the internal order of the events.</td><td>The best-supported events are compared first, so a true fusion eliminates its pseudogene copy and not the other way round.</td></tr>
+<tr><td>Fragment size</td><td>The estimate could change with the memory allocator that Arriba was built with.</td><td>The estimate depends only on the data.</td></tr>
+<tr><td><code>retained_protein_domains</code></td><td>Overlapping domain segments could be counted more than once, which distorted the percentage.</td><td>Each segment is counted once.</td></tr>
+<tr><td><code>type</code></td><td>Some inversions that join the 5′ ends of two genes were labelled <code>inversion/3'-3'</code>.</td><td>They are labelled <code>inversion/5'-5'</code>.</td></tr>
+</tbody></table></div>
+<p>Two additions do not affect fusion calling. Arriba can write an interactive HTML report (<code>-w</code>), and several steps can use multiple threads (<code>-@</code>) with identical results.</p>
+
 <footer>
-Summarised from the Arriba 2.5.1 source code and the bundled documentation (<code>documentation/</code>). Thresholds are the program defaults. Where the documentation and the code disagree, the code is used here: the bundled docs describe the <code>intragenic_exonic</code> threshold as "&gt;80% intronic", but the code default (<code>-e 0.33</code>) discards events whose region between breakpoints is less than 33% exonic.
+Summarised from the source code in this repository (Arriba 2.5.1 and later changes) and the bundled documentation (<code>documentation/</code>). Thresholds are the program defaults. Where the documentation and the code disagree, the code is used here. This concerns two filters in <code>documentation/11-Internal-algorithm.md</code>:
+<code>intragenic_exonic</code> is documented as "more than 80% intronic", but the default (<code>-e 0.33</code>) discards events whose region between the breakpoints is less than 33% exonic.
+<code>hairpin</code> is documented as a distance cutoff of the mean fragment size plus three standard deviations, but the code checks whether a breakpoint falls inside the aligned part of the other segment or mate.
 </footer>
 
 </main>
